@@ -1,0 +1,5 @@
+# file diffuseR diffuseG diffuseB roughness
+zombie_00.txt 0.150 0.135 0.115 0.9599999785423279
+zombie_01.txt 0.350 0.420 0.300 0.8999999761581421
+zombie_02.txt 0.550 0.520 0.420 0.800000011920929
+zombie_03.txt 0.050 0.050 0.055 0.6

@@ -1,0 +1,4 @@
+# file diffuseR diffuseG diffuseB roughness
+pillar_broken_00.txt 0.295 0.300 0.335 0.8999999761581421
+pillar_broken_01.txt 0.440 0.430 0.400 0.8199999928474426
+pillar_broken_02.txt 0.190 0.185 0.185 0.949999988079071

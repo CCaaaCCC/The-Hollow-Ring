@@ -1,0 +1,4 @@
+# file diffuseR diffuseG diffuseB roughness
+lantern_00.txt 0.300 0.305 0.340 0.8999999761581421
+lantern_01.txt 0.400 0.400 0.420 0.8600000143051147
+lantern_02.txt 0.950 0.620 0.240 0.4000000059604645

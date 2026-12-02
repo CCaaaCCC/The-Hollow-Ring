@@ -1,0 +1,710 @@
+"""Procedural Blender asset factory for The Hollow Ring.
+
+Every model is generated from primitives so the project owns all of its art
+(no external downloads, no licence bookkeeping). Run headless:
+
+    blender.exe --background --factory-startup --python tools/blender_assets.py -- \
+        --out Models/src/blender --preview .screenshots [--asset name]
+
+The script builds in "game space" (X right, Y up, Z forward), rotates the
+result into Blender's Z-up space, exports GLB (which lands facing +Z after the
+Y-up conversion) and renders a Workbench preview PNG per asset. The GLB is then
+converted by tools/glb_to_model.py into the project's text mesh format.
+"""
+
+import argparse
+import math
+import os
+import random
+import sys
+
+import bpy
+from mathutils import Euler, Matrix, Vector
+
+PI = math.pi
+
+
+# --------------------------------------------------------------------------
+# Palette: values are the FINAL in-game albedo. The converter brightens raw
+# glTF colours, so they are inverted here to land on the intended values.
+# --------------------------------------------------------------------------
+
+def authored(target_rgb):
+    return tuple(
+        min(1.0, (max(0.0, c) / 1.15) ** 1.6) for c in target_rgb)
+
+
+STONE = authored((0.30, 0.305, 0.34))
+STONE_DARK = authored((0.115, 0.12, 0.14))
+STONE_LIGHT = authored((0.44, 0.44, 0.47))
+IRON = authored((0.16, 0.155, 0.15))
+WOOD = authored((0.18, 0.138, 0.108))
+WOOD_DARK = authored((0.09, 0.07, 0.055))
+EARTH = authored((0.19, 0.172, 0.128))
+WARM = authored((0.95, 0.62, 0.24))
+
+STEEL = authored((0.42, 0.45, 0.52))
+STEEL_DARK = authored((0.17, 0.18, 0.21))
+GOLD = authored((0.66, 0.50, 0.20))
+BLADE = authored((0.75, 0.78, 0.83))
+CLOTH_RED = authored((0.38, 0.085, 0.075))
+LEATHER = authored((0.22, 0.15, 0.10))
+VOID = authored((0.02, 0.02, 0.025))
+
+SKIN_DEAD = authored((0.35, 0.42, 0.30))
+CLOTH_RAG = authored((0.15, 0.135, 0.115))
+BONE = authored((0.55, 0.52, 0.42))
+DARK = authored((0.05, 0.05, 0.055))
+
+
+# --------------------------------------------------------------------------
+# Primitive generators (closed, outward winding, game space)
+# --------------------------------------------------------------------------
+
+def box_data(sx, sy, sz):
+    hx, hy, hz = sx * 0.5, sy * 0.5, sz * 0.5
+    verts = [(-hx, -hy, -hz), (hx, -hy, -hz), (hx, hy, -hz), (-hx, hy, -hz),
+             (-hx, -hy, hz), (hx, -hy, hz), (hx, hy, hz), (-hx, hy, hz)]
+    faces = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4),
+             (3, 7, 6, 2), (0, 4, 7, 3), (1, 2, 6, 5)]
+    return verts, faces
+
+
+def cyl_data(r1, r2, depth, seg):
+    verts = []
+    faces = []
+    y0, y1 = -depth * 0.5, depth * 0.5
+    for i in range(seg):
+        a = 2.0 * PI * i / seg
+        verts.append((r1 * math.cos(a), y0, r1 * math.sin(a)))
+    if r2 < 1e-6:
+        apex = len(verts)
+        verts.append((0.0, y1, 0.0))
+        for i in range(seg):
+            j = (i + 1) % seg
+            faces.append((i, apex, j))
+    else:
+        for i in range(seg):
+            a = 2.0 * PI * i / seg
+            verts.append((r2 * math.cos(a), y1, r2 * math.sin(a)))
+        for i in range(seg):
+            j = (i + 1) % seg
+            faces.append((i, seg + i, seg + j, j))
+        faces.append(tuple(range(seg, 2 * seg)))
+    faces.append(tuple(range(seg))[::-1])
+    return verts, faces
+
+
+def sphere_data(r, u=10, v=6):
+    verts = [(0.0, r, 0.0)]
+    for iy in range(1, v):
+        theta = PI * iy / v
+        y = r * math.cos(theta)
+        rr = r * math.sin(theta)
+        for ix in range(u):
+            phi = 2.0 * PI * ix / u
+            verts.append((rr * math.cos(phi), y, rr * math.sin(phi)))
+    verts.append((0.0, -r, 0.0))
+
+    faces = []
+    top = 0
+    bot = len(verts) - 1
+    ring = 1
+    for ix in range(u):
+        faces.append((top, ring + (ix + 1) % u, ring + ix))
+    for iy in range(v - 2):
+        s0 = ring + iy * u
+        s1 = s0 + u
+        for ix in range(u):
+            a = s0 + ix
+            b = s0 + (ix + 1) % u
+            c = s1 + (ix + 1) % u
+            d = s1 + ix
+            faces.append((a, b, c, d))
+    s = ring + (v - 2) * u
+    for ix in range(u):
+        faces.append((bot, s + ix, s + (ix + 1) % u))
+    return verts, faces
+
+
+def torus_data(major_r, tube_r, seg=16, tube_seg=6):
+    verts = []
+    faces = []
+    for i in range(seg):
+        a = 2.0 * PI * i / seg
+        ca, sa = math.cos(a), math.sin(a)
+        for j in range(tube_seg):
+            b = 2.0 * PI * j / tube_seg
+            rr = major_r + tube_r * math.cos(b)
+            verts.append((rr * ca, tube_r * math.sin(b), rr * sa))
+    for i in range(seg):
+        ni = (i + 1) % seg
+        for j in range(tube_seg):
+            nj = (j + 1) % tube_seg
+            a = i * tube_seg + j
+            b = ni * tube_seg + j
+            c = ni * tube_seg + nj
+            d = i * tube_seg + nj
+            faces.append((a, b, c, d))
+    return verts, faces
+
+
+def _flip_faces(faces):
+    return [tuple(reversed(f)) for f in faces]
+
+
+def _signed_volume(verts, faces):
+    total = 0.0
+    for f in faces:
+        if len(f) < 3:
+            continue
+        v0 = verts[f[0]]
+        for k in range(1, len(f) - 1):
+            v1 = verts[f[k]]
+            v2 = verts[f[k + 1]]
+            total += (v0[0] * (v1[1] * v2[2] - v1[2] * v2[1])
+                      - v0[1] * (v1[0] * v2[2] - v1[2] * v2[0])
+                      + v0[2] * (v1[0] * v2[1] - v1[1] * v2[0]))
+    return total / 6.0
+
+
+# --------------------------------------------------------------------------
+# Builder: batches geometry per material and emits one object per material.
+# --------------------------------------------------------------------------
+
+class Builder:
+    def __init__(self):
+        self.mats = {}
+        self.geo = {}
+        self.stack = [Matrix.Identity(4)]
+
+    def material(self, name, target_rgb, roughness=0.85):
+        self.mats[name] = (authored(target_rgb), roughness)
+
+    def push(self, matrix):
+        self.stack.append(self.stack[-1] @ matrix)
+
+    def pop(self):
+        self.stack.pop()
+
+    def _add(self, matname, verts, faces):
+        if _signed_volume(verts, faces) < 0.0:
+            faces = _flip_faces(faces)
+        bucket = self.geo.setdefault(matname, [[], []])
+        base = len(bucket[0])
+        bucket[0].extend(verts)
+        bucket[1].extend([tuple(i + base for i in f) for f in faces])
+
+    def _place(self, mat, verts, loc, rot, scale):
+        M = (self.stack[-1]
+             @ Matrix.Translation(Vector(loc))
+             @ Euler(rot, 'XYZ').to_matrix().to_4x4()
+             @ Matrix.Diagonal(Vector((scale[0], scale[1], scale[2], 1.0))))
+        return [tuple(M @ Vector(v)) for v in verts]
+
+    def box(self, mat, size, loc=(0, 0, 0), rot=(0, 0, 0)):
+        v, f = box_data(*size)
+        self._add(mat, self._place(mat, v, loc, rot, (1, 1, 1)), f)
+
+    def cyl(self, mat, r1, r2, depth, loc=(0, 0, 0), rot=(0, 0, 0),
+            seg=10, scale=(1, 1, 1)):
+        v, f = cyl_data(r1, r2, depth, seg)
+        self._add(mat, self._place(mat, v, loc, rot, scale), f)
+
+    def sphere(self, mat, r, loc=(0, 0, 0), scale=(1, 1, 1), rot=(0, 0, 0),
+               u=10, v=6):
+        verts, faces = sphere_data(r, u, v)
+        self._add(mat, self._place(mat, verts, loc, rot, scale), faces)
+
+    def torus(self, mat, major_r, tube_r, loc=(0, 0, 0), rot=(0, 0, 0),
+              seg=16, tube_seg=6):
+        verts, faces = torus_data(major_r, tube_r, seg, tube_seg)
+        self._add(mat, self._place(mat, verts, loc, rot, (1, 1, 1)), faces)
+
+    def bounds(self):
+        lo = [1e9, 1e9, 1e9]
+        hi = [-1e9, -1e9, -1e9]
+        for verts, _faces in self.geo.values():
+            for v in verts:
+                for i in range(3):
+                    lo[i] = min(lo[i], v[i])
+                    hi[i] = max(hi[i], v[i])
+        return lo, hi
+
+    def object_count(self):
+        return len(self.geo)
+
+    def triangle_count(self):
+        total = 0
+        for _verts, faces in self.geo.values():
+            for f in faces:
+                total += max(0, len(f) - 2)
+        return total
+
+    def emit(self, prefix):
+        """Create one Blender object per material (Z-up, -Y forward)."""
+        to_blender = Matrix.Rotation(PI * 0.5, 4, 'X')
+        objects = []
+        for matname, (verts, faces) in self.geo.items():
+            mesh = bpy.data.meshes.new('%s_%s' % (prefix, matname))
+            mesh.from_pydata([tuple(to_blender @ Vector(v)) for v in verts],
+                             [], faces)
+            mesh.validate()
+            mesh.update()
+
+            color, roughness = self.mats[matname]
+            material = bpy.data.materials.new('%s_%s' % (prefix, matname))
+            material.use_nodes = True
+            bsdf = material.node_tree.nodes.get('Principled BSDF')
+            if bsdf is not None:
+                bsdf.inputs['Base Color'].default_value = (*color, 1.0)
+                bsdf.inputs['Roughness'].default_value = roughness
+            # Workbench preview shows the intended in-game colour.
+            material.diffuse_color = (*_final_color(color), 1.0)
+            mesh.materials.append(material)
+
+            ob = bpy.data.objects.new('%s_%s' % (prefix, matname), mesh)
+            bpy.context.collection.objects.link(ob)
+            objects.append(ob)
+        return objects
+
+
+def _final_color(authored_rgb):
+    # Mirrors tools/glb_to_model.py brighten(): preview the post-conversion look.
+    return tuple(min(1.0, (max(0.0, c) ** (1.0 / 1.6)) * 1.15)
+                 for c in authored_rgb)
+
+
+# --------------------------------------------------------------------------
+# Assets
+# --------------------------------------------------------------------------
+
+def build_headstone_a(b):
+    b.material('stone', (0.30, 0.305, 0.34), 0.88)
+    b.material('inset', (0.085, 0.088, 0.10), 0.95)
+    b.box('stone', (0.90, 0.14, 0.34), (0, 0.07, 0))
+    b.box('stone', (0.78, 0.90, 0.16), (0, 0.50, 0))
+    b.cyl('stone', 0.39, 0.39, 0.16, (0, 0.95, 0), (PI * 0.5, 0, 0), 16)
+    b.box('inset', (0.075, 0.52, 0.035), (0, 0.56, 0.088))
+    b.box('inset', (0.27, 0.075, 0.035), (0, 0.64, 0.088))
+
+
+def build_headstone_b(b):
+    b.material('stone', (0.285, 0.29, 0.325), 0.88)
+    b.material('inset', (0.085, 0.088, 0.10), 0.95)
+    b.box('stone', (0.88, 0.14, 0.32), (0, 0.07, 0))
+    b.box('stone', (0.66, 0.78, 0.15), (0, 0.44, 0))
+    b.cyl('stone', 0.43, 0.0, 0.44, (0, 1.05, 0), (0, PI * 0.25, 0), 4)
+    b.box('inset', (0.065, 0.44, 0.03), (0, 0.50, 0.082))
+    b.box('inset', (0.22, 0.065, 0.03), (0, 0.56, 0.082))
+
+
+def build_cross(b):
+    b.material('stone', (0.30, 0.305, 0.34), 0.9)
+    b.material('moss', (0.13, 0.155, 0.10), 0.95)
+    b.box('moss', (0.46, 0.16, 0.46), (0, 0.08, 0))
+    b.box('stone', (0.17, 1.40, 0.15), (0, 0.86, 0))
+    b.box('stone', (0.68, 0.16, 0.14), (0, 1.20, 0))
+    b.torus('stone', 0.235, 0.048, (0, 1.20, 0), (PI * 0.5, 0, 0), 20, 6)
+
+
+def build_tree(b, seed=7):
+    b.material('wood', (0.18, 0.138, 0.108), 0.95)
+    b.material('woodDark', (0.10, 0.078, 0.062), 0.96)
+    rng = random.Random(seed)
+
+    def limb(base, direction, length, radius, depth):
+        d = Vector(direction).normalized()
+        end = Vector(base) + d * length
+        mid = (Vector(base) + end) * 0.5
+        rot = Vector((0, 1, 0)).rotation_difference(d).to_euler()
+        mat = 'wood' if depth > 0 else 'woodDark'
+        b.cyl(mat, radius, radius * 0.55, length, tuple(mid), tuple(rot), 7)
+        if depth <= 0:
+            return
+        children = rng.randint(2, 3)
+        for i in range(children):
+            yaw = rng.uniform(0, 2 * PI)
+            tilt = rng.uniform(0.35, 0.75)
+            nd = Vector((math.sin(tilt) * math.cos(yaw),
+                         math.cos(tilt),
+                         math.sin(tilt) * math.sin(yaw)))
+            nd = (d * 0.35 + nd).normalized()
+            limb(end, nd, length * rng.uniform(0.58, 0.72),
+                 radius * 0.55, depth - 1)
+
+    limb((0, 0, 0), (0.05, 1.0, 0.03), 2.3, 0.21, 3)
+    for i in range(3):
+        a = 2 * PI * i / 3 + 0.4
+        limb((0, 0.05, 0), (math.cos(a) * 0.9, -0.35, math.sin(a) * 0.9),
+             0.62, 0.13, 1)
+
+
+def build_crypt(b):
+    b.material('stone', (0.30, 0.305, 0.34), 0.9)
+    b.material('stoneLight', (0.40, 0.40, 0.42), 0.86)
+    b.material('void', (0.045, 0.05, 0.06), 1.0)
+    b.material('roof', (0.17, 0.175, 0.195), 0.92)
+
+    b.box('stone', (3.10, 0.22, 2.40), (0, 0.11, 0))
+    b.box('stone', (2.40, 1.40, 1.80), (0, 0.92, 0))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            b.cyl('stoneLight', 0.115, 0.10, 1.55,
+                  (sx * 1.12, 0.90, sz * 0.82), (0, 0, 0), 8)
+    b.box('void', (0.82, 1.05, 0.10), (0, 0.55, 0.905))
+    b.cyl('void', 0.41, 0.41, 0.10, (0, 1.08, 0.905), (PI * 0.5, 0, 0), 12)
+    b.cyl('roof', 1.85, 0.0, 0.88, (0, 2.06, 0), (0, PI * 0.25, 0), 4)
+    b.box('stoneLight', (0.55, 0.16, 0.35), (0, 0.08, 1.32))
+    b.box('stoneLight', (0.45, 0.12, 0.28), (0, 0.22, 1.24))
+
+
+def build_fence(b):
+    b.material('iron', (0.16, 0.155, 0.15), 0.85)
+    b.material('rust', (0.24, 0.14, 0.09), 0.95)
+    b.box('iron', (2.60, 0.06, 0.05), (0, 0.56, 0))
+    b.box('iron', (2.60, 0.05, 0.045), (0, 1.04, 0))
+    for i in range(7):
+        x = -1.20 + i * 0.40
+        b.box('iron', (0.045, 1.18, 0.045), (x, 0.60, 0))
+        b.cyl('iron', 0.05, 0.0, 0.16, (x, 1.27, 0), (0, PI * 0.25, 0), 4)
+    for sx in (-1, 1):
+        b.box('rust', (0.10, 1.36, 0.10), (sx * 1.30, 0.68, 0))
+        b.sphere('rust', 0.075, (sx * 1.30, 1.38, 0), u=8, v=5)
+
+
+def build_obelisk(b):
+    b.material('stone', (0.30, 0.305, 0.34), 0.9)
+    b.material('break', (0.20, 0.19, 0.19), 0.95)
+    b.box('stone', (0.86, 0.28, 0.86), (0, 0.14, 0))
+    b.box('stone', (0.62, 0.16, 0.62), (0, 0.36, 0))
+    b.cyl('stone', 0.27, 0.155, 1.95, (0, 1.42, 0), (0, PI * 0.25, 0), 4)
+    b.box('break', (0.26, 0.07, 0.24), (0.01, 2.36, 0.02), (0.20, 0.10, 0))
+    b.box('stone', (0.34, 0.14, 0.28), (0.04, 2.40, 0.02), (0.30, 0.06, 0.04))
+    b.box('stone', (0.26, 0.20, 0.40), (0.62, 0.13, 0.34),
+          (0.15, 0.55, 0.30))
+
+
+def build_lantern(b):
+    b.material('stone', (0.30, 0.305, 0.34), 0.9)
+    b.material('stoneLight', (0.40, 0.40, 0.42), 0.86)
+    b.material('flame', (0.95, 0.62, 0.24), 0.4)
+    b.box('stone', (0.54, 0.14, 0.54), (0, 0.07, 0))
+    b.cyl('stone', 0.10, 0.085, 0.55, (0, 0.42, 0), seg=8)
+    b.box('stoneLight', (0.40, 0.06, 0.40), (0, 0.72, 0))
+    for sx in (-1, 1):
+        b.box('stone', (0.06, 0.30, 0.30), (sx * 0.17, 0.90, 0))
+    for sz in (-1, 1):
+        b.box('stone', (0.40, 0.30, 0.05), (0, 0.90, sz * 0.175))
+    b.box('flame', (0.22, 0.24, 0.22), (0, 0.90, 0))
+    b.cyl('stone', 0.37, 0.0, 0.24, (0, 1.20, 0), (0, PI * 0.25, 0), 4)
+    b.box('stone', (0.10, 0.10, 0.10), (0, 1.36, 0))
+    b.sphere('stoneLight', 0.06, (0, 1.43, 0), u=8, v=5)
+
+
+def build_pillar(b):
+    b.material('stone', (0.30, 0.305, 0.34), 0.9)
+    b.material('rune', (0.46, 0.45, 0.42), 0.8)
+    b.box('stone', (0.96, 0.28, 0.96), (0, 0.14, 0))
+    b.box('stone', (0.80, 0.14, 0.80), (0, 0.35, 0))
+    b.cyl('stone', 0.31, 0.265, 2.15, (0, 1.50, 0), seg=12)
+    for y in (0.72, 1.42, 2.10):
+        b.cyl('rune', 0.325, 0.325, 0.09, (0, y, 0), seg=12)
+    b.box('stone', (0.88, 0.18, 0.88), (0, 2.62, 0))
+    b.box('stone', (0.62, 0.16, 0.62), (0, 2.79, 0))
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            b.sphere('rune', 0.055, (sx * 0.30, 2.70, sz * 0.30), u=6, v=4)
+
+
+def build_pillar_broken(b):
+    b.material('stone', (0.295, 0.30, 0.335), 0.9)
+    b.material('rune', (0.44, 0.43, 0.40), 0.82)
+    b.material('break', (0.19, 0.185, 0.185), 0.95)
+    b.box('stone', (0.96, 0.28, 0.96), (0, 0.14, 0))
+    b.box('stone', (0.80, 0.14, 0.80), (0, 0.35, 0))
+    b.cyl('stone', 0.31, 0.255, 1.15, (0, 0.98, 0), seg=12)
+    b.cyl('rune', 0.322, 0.322, 0.09, (0, 0.70, 0), seg=12)
+    b.box('break', (0.34, 0.16, 0.30), (0.0, 1.50, 0.0), (0.10, 0.20, 0.05))
+    b.box('stone', (0.26, 0.22, 0.24), (0.05, 1.62, 0.03), (0.18, 0.12, 0.08))
+    b.box('stone', (0.14, 0.18, 0.13), (-0.14, 1.58, -0.10), (0.30, 0.05, 0.15))
+    for i, (x, z, a) in enumerate(((0.62, 0.28, 0.4), (-0.55, 0.42, 1.2),
+                                   (0.30, -0.62, 2.1))):
+        b.box('stone', (0.22, 0.14, 0.26), (x, 0.07, z), (0.1, a, 0.12))
+
+
+def build_knight(b):
+    b.material('steel', (0.42, 0.45, 0.52), 0.45)
+    b.material('steelDark', (0.17, 0.18, 0.21), 0.55)
+    b.material('gold', (0.66, 0.50, 0.20), 0.38)
+    b.material('blade', (0.75, 0.78, 0.83), 0.3)
+    b.material('cloth', (0.38, 0.085, 0.075), 0.88)
+    b.material('leather', (0.22, 0.15, 0.10), 0.9)
+    b.material('void', (0.02, 0.02, 0.025), 1.0)
+
+    for s in (-1, 1):
+        x = s * 0.13
+        b.box('steelDark', (0.17, 0.13, 0.32), (x, 0.065, 0.03))
+        b.cyl('steel', 0.085, 0.072, 0.40, (x, 0.33, 0), seg=8)
+        b.sphere('steelDark', 0.092, (x, 0.54, 0.015), (1, 0.85, 1), u=8, v=5)
+        b.cyl('steel', 0.097, 0.082, 0.38, (s * 0.125, 0.75, 0), seg=8)
+    b.box('steelDark', (0.36, 0.18, 0.24), (0, 0.96, 0))
+    b.box('leather', (0.385, 0.06, 0.26), (0, 1.04, 0))
+    b.box('gold', (0.075, 0.075, 0.05), (0, 1.04, 0.135))
+
+    b.cyl('steel', 0.265, 0.215, 0.46, (0, 1.28, 0), seg=8, scale=(1, 1, 0.74))
+    b.box('gold', (0.085, 0.34, 0.02), (0, 1.30, 0.145))
+    b.box('gold', (0.30, 0.05, 0.02), (0, 1.19, 0.145))
+
+    for s in (-1, 1):
+        b.sphere('steel', 0.135, (s * 0.285, 1.45, 0), (1.15, 0.82, 1), u=10, v=6)
+        b.cyl('steelDark', 0.066, 0.060, 0.34, (s * 0.305, 1.28, 0.01), seg=7)
+        b.cyl('steel', 0.062, 0.054, 0.30, (s * 0.315, 1.00, 0.03), seg=7)
+        b.box('leather', (0.095, 0.10, 0.095), (s * 0.325, 0.83, 0.04))
+
+    b.cyl('steelDark', 0.072, 0.072, 0.10, (0, 1.55, 0), seg=8)
+    b.sphere('steel', 0.148, (0, 1.66, 0), (1, 1.04, 1.04), u=12, v=8)
+    b.box('steelDark', (0.205, 0.085, 0.06), (0, 1.63, 0.12))
+    b.box('void', (0.165, 0.016, 0.014), (0, 1.645, 0.152))
+    b.box('cloth', (0.035, 0.10, 0.24), (0, 1.83, -0.02))
+    b.box('cloth', (0.030, 0.08, 0.17), (0, 1.77, -0.16))
+    b.box('cloth', (0.026, 0.06, 0.11), (0, 1.70, -0.26))
+
+    b.box('cloth', (0.40, 0.78, 0.03), (0, 1.12, -0.18), (0.09, 0, 0))
+    b.box('cloth', (0.46, 0.32, 0.03), (0, 0.64, -0.22), (0.05, 0, 0))
+
+    b.cyl('leather', 0.023, 0.023, 0.15, (0.335, 0.88, 0.06), seg=6)
+    b.sphere('gold', 0.034, (0.335, 0.96, 0.06), u=6, v=4)
+    b.box('gold', (0.245, 0.05, 0.05), (0.335, 0.805, 0.06))
+    b.box('blade', (0.055, 0.72, 0.014), (0.335, 0.43, 0.06))
+    b.cyl('blade', 0.039, 0.0, 0.12, (0.335, 0.01, 0.06),
+          (0, PI * 0.25, 0), 4)
+
+    b.cyl('steelDark', 0.27, 0.27, 0.055, (-0.415, 1.05, 0.03),
+          (0, 0, PI * 0.5), 14)
+    b.torus('gold', 0.255, 0.022, (-0.445, 1.05, 0.03),
+            (0, 0, PI * 0.5), 18, 5)
+    b.sphere('gold', 0.055, (-0.45, 1.05, 0.03), (0.55, 1, 1), u=8, v=5)
+
+
+def build_ritual_pylon(b):
+    b.material('stone', (0.115, 0.12, 0.14), 0.92)
+    b.material('stoneLight', (0.22, 0.225, 0.25), 0.86)
+    b.material('rune', (0.10, 0.35, 0.40), 0.50)
+    b.material('crystal', (0.35, 0.90, 0.95), 0.25)
+
+    # Stepped stone plinth.
+    b.box('stone', (1.60, 0.28, 1.60), (0, 0.14, 0))
+    b.box('stoneLight', (1.22, 0.20, 1.22), (0, 0.38, 0))
+    b.box('stone', (0.88, 0.34, 0.88), (0, 0.65, 0))
+    b.box('stoneLight', (0.62, 0.10, 0.62), (0, 0.87, 0))
+
+    # Three weathered fins cradle the spire.
+    for i in range(3):
+        a = 2.0 * PI * i / 3.0 + 0.3
+        b.box('stone', (0.22, 2.05, 0.58),
+              (math.sin(a) * 0.55, 1.55, math.cos(a) * 0.55), (0, a, 0))
+        b.box('rune', (0.24, 0.08, 0.60),
+              (math.sin(a) * 0.55, 1.06, math.cos(a) * 0.55), (0, a, 0))
+
+    # Collar under the crystal.
+    b.box('stoneLight', (0.74, 0.16, 0.74), (0, 2.50, 0))
+    b.box('stone', (0.56, 0.12, 0.56), (0, 2.63, 0))
+
+    # Faceted crystal spire, apex at about 3.63 m.
+    b.cyl('crystal', 0.34, 0.0, 1.15, (0, 3.05, 0), (0, PI * 0.25, 0), 4)
+    for i in range(3):
+        a = 2.0 * PI * i / 3.0 + 0.6
+        b.cyl('crystal', 0.10, 0.0, 0.42,
+              (math.sin(a) * 0.28, 2.70, math.cos(a) * 0.28), (0, 0, 0), 4)
+
+
+def build_zombie(b, seed=11):
+    b.material('skin', (0.35, 0.42, 0.30), 0.9)
+    b.material('rag', (0.15, 0.135, 0.115), 0.96)
+    b.material('dark', (0.05, 0.05, 0.055), 1.0)
+    b.material('bone', (0.55, 0.52, 0.42), 0.8)
+    rng = random.Random(seed)
+
+    for s in (-1, 1):
+        b.box('rag', (0.16, 0.11, 0.30), (s * 0.12, 0.055, 0.05))
+        b.cyl('skin', 0.062, 0.075, 0.36, (s * 0.12, 0.27, 0), seg=7)
+        b.sphere('skin', 0.08, (s * 0.12, 0.47, 0.01), (1, 0.85, 1), u=7, v=4)
+        b.cyl('skin', 0.086, 0.072, 0.36, (s * 0.117, 0.64, 0), seg=7)
+    b.box('rag', (0.35, 0.17, 0.25), (0, 0.86, 0))
+
+    lean = (Matrix.Translation(Vector((0, 0.92, 0)))
+            @ Matrix.Rotation(0.30, 4, 'X')
+            @ Matrix.Translation(Vector((0, -0.92, 0))))
+    b.push(lean)
+
+    b.cyl('skin', 0.225, 0.255, 0.50, (0, 1.10, 0), seg=8, scale=(1, 1, 0.72))
+    for y in (1.00, 1.09, 1.18, 1.27):
+        b.box('bone', (0.30 - abs(y - 1.14) * 0.6, 0.028, 0.02), (0, y, 0.135))
+    for s in (-1, 1):
+        b.sphere('skin', 0.105, (s * 0.245, 1.35, 0.02), (1, 0.88, 1), u=8, v=5)
+        # Arms reach forward from the shoulders: upper arm down-forward,
+        # forearm continuing straight ahead so the limb stays connected.
+        b.cyl('skin', 0.062, 0.056, 0.36, (s * 0.245, 1.295, 0.185),
+              (1.90, 0, 0), seg=7)
+        b.cyl('skin', 0.056, 0.048, 0.32, (s * 0.245, 1.215, 0.485),
+              (1.80, 0, 0), seg=7)
+        b.box('skin', (0.095, 0.08, 0.13), (s * 0.245, 1.17, 0.665))
+
+    b.sphere('skin', 0.118, (0, 1.48, 0.10), (0.93, 1.05, 1.0), u=10, v=6)
+    b.box('skin', (0.145, 0.075, 0.10), (0, 1.39, 0.135))
+    for s in (-1, 1):
+        b.box('dark', (0.048, 0.038, 0.02), (s * 0.047, 1.50, 0.198))
+    b.box('dark', (0.10, 0.022, 0.02), (0, 1.405, 0.185))
+
+    b.box('rag', (0.30, 0.20, 0.03), (0, 1.08, 0.145), (0.30, 0, 0))
+
+    b.pop()
+
+    for i in range(7):
+        a = 2.0 * PI * i / 7 + rng.uniform(-0.15, 0.15)
+        r = 0.145
+        x = math.cos(a) * r
+        z = math.sin(a) * r
+        length = rng.uniform(0.28, 0.46)
+        b.box('rag', (0.11, length, 0.025), (x, 0.86 - length * 0.5, z),
+              (0, a, rng.uniform(-0.12, 0.12)))
+
+    for s in (-1, 1):
+        b.box('rag', (0.09, 0.30, 0.02), (s * 0.20, 0.72, 0.02),
+              (0, 0.2 * s, 0))
+
+
+ASSETS = {
+    'headstone_a': build_headstone_a,
+    'headstone_b': build_headstone_b,
+    'cross': build_cross,
+    'tree': build_tree,
+    'crypt': build_crypt,
+    'fence': build_fence,
+    'obelisk': build_obelisk,
+    'lantern': build_lantern,
+    'pillar': build_pillar,
+    'pillar_broken': build_pillar_broken,
+    'ritual_pylon': build_ritual_pylon,
+    'knight': build_knight,
+    'zombie': build_zombie,
+}
+
+
+# --------------------------------------------------------------------------
+# Scene helpers
+# --------------------------------------------------------------------------
+
+def clear_scene():
+    for ob in list(bpy.data.objects):
+        bpy.data.objects.remove(ob, do_unlink=True)
+    for block in (bpy.data.meshes, bpy.data.materials, bpy.data.cameras):
+        for item in list(block):
+            if item.users == 0:
+                block.remove(item)
+
+
+def setup_preview(scene, builder):
+    lo, hi = builder.bounds()
+    center = Vector(((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5,
+                     (lo[2] + hi[2]) * 0.5))
+    size = max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 0.4)
+    dist = size * 2.2
+
+    # Emitted objects live in Blender space (Z up, -Y forward); move the camera
+    # through the same rotation so it frames the model from the front-right.
+    to_blender = Matrix.Rotation(PI * 0.5, 4, 'X')
+    center_b = to_blender @ center
+    offset = Vector((dist * 0.55, dist * 0.18, dist * 0.80))
+    cam_pos = to_blender @ offset + center_b
+
+    cam_data = bpy.data.cameras.new('preview_cam')
+    cam_data.lens = 52.0
+    cam = bpy.data.objects.new('preview_cam', cam_data)
+    scene.collection.objects.link(cam)
+    cam.location = cam_pos
+    direction = center_b - cam_pos
+    cam.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
+    scene.camera = cam
+
+    scene.render.engine = 'BLENDER_WORKBENCH'
+    scene.render.resolution_x = 640
+    scene.render.resolution_y = 640
+    scene.render.resolution_percentage = 100
+    scene.render.film_transparent = False
+    scene.render.image_settings.file_format = 'PNG'
+    try:
+        shading = scene.display.shading
+        shading.light = 'STUDIO'
+        shading.color_type = 'MATERIAL'
+        shading.show_shadows = True
+        shading.show_cavity = True
+        shading.cavity_type = 'BOTH'
+        shading.background_type = 'VIEWPORT'
+        shading.background_color = (0.10, 0.11, 0.13)
+    except Exception as exc:  # pragma: no cover - defensive for API drift
+        print('[warn] workbench shading setup failed: %s' % exc)
+    return cam
+
+
+def export_glb(scene, path):
+    bpy.ops.export_scene.gltf(filepath=path, export_format='GLB',
+                              use_selection=False, export_apply=True,
+                              export_yup=True)
+
+
+def run_asset(name, out_dir, preview_dir):
+    builder = Builder()
+    ASSETS[name](builder)
+
+    objects = builder.emit(name)
+    tris = builder.triangle_count()
+    print('[asset] %-14s objects=%d tris=%d' %
+          (name, builder.object_count(), tris))
+
+    out_path = os.path.join(out_dir, name + '.glb')
+    export_glb(bpy.context.scene, out_path)
+
+    if preview_dir:
+        setup_preview(bpy.context.scene, builder)
+        png = os.path.join(preview_dir, 'blender_%s.png' % name)
+        bpy.context.scene.render.filepath = png
+        bpy.ops.render.render(write_still=True)
+        print('[preview] %s' % png)
+
+    for ob in objects:
+        bpy.data.objects.remove(ob, do_unlink=True)
+    clear_scene()
+
+
+def main():
+    argv = sys.argv
+    argv = argv[argv.index('--') + 1:] if '--' in argv else []
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--out', default='Models/src/blender')
+    parser.add_argument('--preview', default='.screenshots')
+    parser.add_argument('--asset', default='all')
+    args = parser.parse_args(argv)
+
+    root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    out_dir = args.out if os.path.isabs(args.out) else os.path.join(root, args.out)
+    preview_dir = (args.preview if os.path.isabs(args.preview)
+                   else os.path.join(root, args.preview))
+    os.makedirs(out_dir, exist_ok=True)
+    if preview_dir:
+        os.makedirs(preview_dir, exist_ok=True)
+
+    targets = list(ASSETS) if args.asset == 'all' else [args.asset]
+    for target in targets:
+        if target not in ASSETS:
+            raise SystemExit('unknown asset: %s' % target)
+        clear_scene()
+        run_asset(target, out_dir, preview_dir)
+
+    print('[done] %d asset(s) written to %s' % (len(targets), out_dir))
+
+
+if __name__ == '__main__':
+    main()
