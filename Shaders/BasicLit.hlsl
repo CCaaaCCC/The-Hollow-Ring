@@ -5,6 +5,10 @@ struct VertexIn
 {
 	float3 PosL    : POSITION;
     float3 NormalL : NORMAL;
+#if SKINNED
+    float3 BoneWeights : WEIGHTS;
+    uint4  BoneIndices : BONEINDICES;
+#endif
 };
 
 struct VertexOut
@@ -35,12 +39,19 @@ VertexOut VS(VertexIn vin
     float4x4 world = gWorld;
 #endif
 
+    float3 posL = vin.PosL;
+    float3 normalL = vin.NormalL;
+#if SKINNED
+    float3 tangentU = float3(1.0f, 0.0f, 0.0f);
+    ApplySkinning(vin.BoneWeights, vin.BoneIndices, posL, normalL, tangentU);
+#endif
+
     // Transform to world space.
-    float4 posW = mul(float4(vin.PosL, 1.0f), world);
+    float4 posW = mul(float4(posL, 1.0f), world);
     vout.PosW = posW.xyz;
 
     // Assumes nonuniform scaling; otherwise, need to use inverse-transpose of world matrix.
-    vout.NormalW = mul(vin.NormalL, (float3x3)world);
+    vout.NormalW = mul(normalL, (float3x3)world);
 	
     // Transform to homogeneous clip space.
     vout.PosH = mul(posW, gViewProj);

@@ -23,6 +23,7 @@ namespace
 {
     constexpr float Pi = 3.14159265358979323846f;
     constexpr float TwoPi = 6.28318530717958647692f;
+    constexpr float PlayerSwingDuration = 0.4f;
 
     float Clampf(float value, float low, float high)
     {
@@ -165,10 +166,23 @@ bool LitShapesApp::Initialize()
     if (skullGeo != nullptr)
         mGeometries[skullGeo->Name] = std::move(skullGeo);
 
-    // Colour-grouped knight avatar. An empty list means the manifest is missing
-    // and BuildPlayerAvatar() falls back to the procedural ghost.
-    mPlayerParts = d3dUtil::BuildTxtModelGeometrySet(
-        md3dDevice.Get(), *mUploadBatch.get(), "Models/player/manifest.txt", "playerGeo");
+    // Skinned knight first; fall back to the legacy static mesh and then ghost.
+    mPlayerParts = d3dUtil::BuildSkinnedTxtModelGeometrySet(
+        md3dDevice.Get(), *mUploadBatch.get(),
+        "Models/player_skinned/manifest.txt",
+        "Models/player_skinned/player_rig.txt",
+        "playerSkinnedGeo", mPlayerSkin, mPlayerClips);
+    mUseSkinnedPlayer = !mPlayerParts.empty() && mPlayerSkin.BoneCount() > 0;
+    if (mUseSkinnedPlayer)
+    {
+        mPlayerBoneMats.assign(mPlayerSkin.BoneCount(), MathHelper::Identity4x4());
+    }
+    else
+    {
+        // Colour-grouped static knight: the fallback when the rig is missing.
+        mPlayerParts = d3dUtil::BuildTxtModelGeometrySet(
+            md3dDevice.Get(), *mUploadBatch.get(), "Models/player/manifest.txt", "playerGeo");
+    }
 
     // Blender-authored props. A missing manifest just leaves the set empty and
     // the builders fall back to primitives.
@@ -348,6 +362,14 @@ void LitShapesApp::Draw(const GameTimer& gt)
 
     mCommandList->SetPipelineState(mPSOs["opaque"].Get());
     DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque]);
+
+    if (mUseSkinnedPlayer)
+    {
+        mCommandList->SetPipelineState(mPSOs["skinned"].Get());
+        mCommandList->SetGraphicsRootConstantBufferView(
+            GFX_ROOT_ARG_BONES_CBV, mPlayerBonesCB.GpuAddress());
+        DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Skinned]);
+    }
 
     mCommandList->SetPipelineState(mPSOs["opaque_instanced"].Get());
     DrawSkullInstances(mCommandList.Get());
@@ -698,6 +720,7 @@ void LitShapesApp::BuildRootSignature()
     gfxRootParameters[GFX_ROOT_ARG_PASS_CBV].InitAsConstantBufferView(1);
     gfxRootParameters[GFX_ROOT_ARG_MATERIAL_SRV].InitAsShaderResourceView(0);
     gfxRootParameters[GFX_ROOT_ARG_INSTANCEDATA_SRV].InitAsShaderResourceView(1);
+    gfxRootParameters[GFX_ROOT_ARG_BONES_CBV].InitAsConstantBufferView(2);
 
     CD3DX12_ROOT_SIGNATURE_DESC rootSigDesc(
         GFX_ROOT_ARG_COUNT,
@@ -747,6 +770,14 @@ void LitShapesApp::BuildShadersAndInputLayout()
     mShaders["instancedVS"] = d3dUtil::CompileShader(L"Shaders\\BasicLit.hlsl", instancedVsArgs);
     mShaders["instancedPS"] = d3dUtil::CompileShader(L"Shaders\\BasicLit.hlsl", instancedPsArgs);
 
+    std::vector<LPCWSTR> skinnedVsArgs = vsArgs;
+    skinnedVsArgs.push_back(L"-D SKINNED=1");
+    std::vector<LPCWSTR> skinnedPsArgs = psArgs;
+    skinnedPsArgs.push_back(L"-D SKINNED=1");
+
+    mShaders["skinnedVS"] = d3dUtil::CompileShader(L"Shaders\\BasicLit.hlsl", skinnedVsArgs);
+    mShaders["skinnedPS"] = d3dUtil::CompileShader(L"Shaders\\BasicLit.hlsl", skinnedPsArgs);
+
     mShaders["gameFxVS"] = d3dUtil::CompileShader(L"Shaders\\GameFX.hlsl", vsArgs);
     mShaders["gameFxPS"] = d3dUtil::CompileShader(L"Shaders\\GameFX.hlsl", psArgs);
 
@@ -756,6 +787,14 @@ void LitShapesApp::BuildShadersAndInputLayout()
         { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
         { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
         { "TANGENT", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 32, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+
+    mSkinnedInputLayout =
+    {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "WEIGHTS", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "BONEINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, 36, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
     };
 }
 
@@ -771,6 +810,17 @@ void LitShapesApp::BuildPSOs()
 
     ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(
         &basePsoDesc, IID_PPV_ARGS(&mPSOs["opaque"])));
+
+    // GPU-skinned player parts share the opaque state but consume WEIGHTS and
+    // BONEINDICES and read the bone palette from b2.
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC skinnedPsoDesc = basePsoDesc;
+    skinnedPsoDesc.VS = d3dUtil::ByteCodeFromBlob(mShaders["skinnedVS"].Get());
+    skinnedPsoDesc.PS = d3dUtil::ByteCodeFromBlob(mShaders["skinnedPS"].Get());
+    skinnedPsoDesc.InputLayout.pInputElementDescs = mSkinnedInputLayout.data();
+    skinnedPsoDesc.InputLayout.NumElements = (UINT)mSkinnedInputLayout.size();
+
+    ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(
+        &skinnedPsoDesc, IID_PPV_ARGS(&mPSOs["skinned"])));
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC instancedPsoDesc = basePsoDesc;
     instancedPsoDesc.VS = d3dUtil::ByteCodeFromBlob(mShaders["instancedVS"].Get());
@@ -1436,21 +1486,22 @@ void LitShapesApp::BuildPlayerAvatar()
 {
     if (!mPlayerParts.empty())
     {
-        // Colour-grouped knight: one draw call per material group, all driven by
-        // the same world matrix in UpdateKnightVisuals().
-        mUseKnightModel = true;
+        // Skinned parts go to their own layer/PSO; the legacy static knight
+        // stays on the opaque layer as a fallback.
+        mUseKnightModel = !mUseSkinnedPlayer;
+        const RenderLayer layer = mUseSkinnedPlayer ? RenderLayer::Skinned : RenderLayer::Opaque;
         for (size_t i = 0; i < mPlayerParts.size(); ++i)
         {
             MeshGeometry* geo = mPlayerParts[i].Geometry.get();
             RenderItem* item = AddRenderItem(
-                RenderLayer::Opaque, mPlayerPartMats[i], geo, geo->DrawArgs["model"]);
+                layer, mPlayerPartMats[i], geo, geo->DrawArgs["model"]);
             mPlayerPartItems.push_back(item);
         }
     }
 
     BuildPlayerGhost();
 
-    if (mUseKnightModel)
+    if (mUseKnightModel || mUseSkinnedPlayer)
     {
         // The knight replaces the assembled ghost; only its soul flame remains.
         RenderItem* ghostParts[] = {
@@ -1726,6 +1777,12 @@ void LitShapesApp::UpdatePlayerVisuals(float dt)
         mGhostLanternHalo->FxParams.x = 0.34f + 0.06f * std::sin(mVisualTime * 4.0f);
     }
 
+    if (mUseSkinnedPlayer)
+    {
+        UpdateSkinnedPlayerVisuals(player, dt);
+        return;
+    }
+
     if (mUseKnightModel)
     {
         UpdateKnightVisuals(player, dt);
@@ -1809,7 +1866,7 @@ void LitShapesApp::UpdateKnightVisuals(const SurvivalGame::Player& player, float
     // A short procedural sword swing: the torso whips around and leans in while
     // the ground arc (FX_SLASH) sweeps across the same fan.
     const float swingT = mSwingTimer > 0.0f
-        ? Clampf(1.0f - mSwingTimer / 0.22f, 0.0f, 1.0f)
+        ? Clampf(1.0f - mSwingTimer / PlayerSwingDuration, 0.0f, 1.0f)
         : 0.0f;
     const float swingSweep = std::sin(swingT * Pi) * 0.95f;
     const float swingLean = std::sin(swingT * Pi) * 0.16f;
@@ -1831,6 +1888,140 @@ void LitShapesApp::UpdateKnightVisuals(const SurvivalGame::Player& player, float
         mPlayerPartItems[i]->Mat = blink ? hitMaterial : mPlayerPartMats[i];
         StoreWorld(mPlayerPartItems[i], world);
     }
+}
+
+void LitShapesApp::UpdateSkinnedPlayerVisuals(const SurvivalGame::Player& player, float dt)
+{
+    const float animDt = (mGame.GetState() == SurvivalGame::RunState::Paused) ? 0.0f : dt;
+
+    // Turn smoothing keeps the knight from snapping when the input direction flips.
+    float deltaYaw = player.Yaw - mSmoothPlayerYaw;
+    while (deltaYaw > Pi)
+        deltaYaw -= TwoPi;
+    while (deltaYaw < -Pi)
+        deltaYaw += TwoPi;
+    const float blend = 1.0f - std::exp(-12.0f * std::max(dt, 0.0f));
+    mSmoothPlayerYaw += deltaYaw * blend;
+
+    const float speed = std::sqrt(player.VelX * player.VelX + player.VelZ * player.VelZ);
+    const float move01 = Clampf(speed / SurvivalGame::PlayerSpeed, 0.0f, 1.0f);
+
+    // Advance every looping clip so blending stays continuous across states.
+    auto advance = [&](float& time, const char* clip, float rate)
+    {
+        const float duration = mPlayerSkin.GetClipDuration(clip);
+        if (duration <= 0.0f)
+            return;
+        time += animDt * rate;
+        time = std::fmod(time, duration);
+        if (time < 0.0f)
+            time += duration;
+    };
+
+    advance(mPlayerAnim.IdleTime, "Idle", 1.0f);
+    advance(mPlayerAnim.WalkTime, "Walk", Clampf(speed / 2.5f, 0.6f, 1.6f));
+    advance(mPlayerAnim.RunTime, "Run", Clampf(speed / 8.0f, 0.7f, 1.4f));
+
+    if (!mPlayerAnim.ActionClip.empty())
+    {
+        mPlayerAnim.ActionTime += animDt;
+        if (mPlayerAnim.ActionTime >= mPlayerAnim.ActionDuration)
+            mPlayerAnim.ActionClip.clear();
+    }
+
+    float walkWeight = 0.0f;
+    float runWeight = 0.0f;
+    if (move01 <= 0.5f)
+    {
+        walkWeight = move01 * 2.0f;
+    }
+    else
+    {
+        walkWeight = 2.0f - move01 * 2.0f;
+        runWeight = move01 * 2.0f - 1.0f;
+    }
+    const float idleWeight = 1.0f - walkWeight - runWeight;
+
+    float actionWeight = 0.0f;
+    if (!mPlayerAnim.ActionClip.empty() && mPlayerAnim.ActionDuration > 0.0f)
+    {
+        const float fadeIn = Clampf(mPlayerAnim.ActionTime / 0.06f, 0.0f, 1.0f);
+        const float fadeOut = Clampf(
+            (mPlayerAnim.ActionDuration - mPlayerAnim.ActionTime) / 0.12f, 0.0f, 1.0f);
+        actionWeight = std::min(fadeIn, fadeOut);
+    }
+
+    const float baseScale = 1.0f - actionWeight;
+    std::vector<AnimationSample> samples;
+    samples.reserve(4);
+    if (idleWeight > 0.0f)
+        samples.push_back({ "Idle", mPlayerAnim.IdleTime, idleWeight * baseScale });
+    if (walkWeight > 0.0f)
+        samples.push_back({ "Walk", mPlayerAnim.WalkTime, walkWeight * baseScale });
+    if (runWeight > 0.0f)
+        samples.push_back({ "Run", mPlayerAnim.RunTime, runWeight * baseScale });
+    if (actionWeight > 0.0f)
+        samples.push_back({ mPlayerAnim.ActionClip, mPlayerAnim.ActionTime, actionWeight });
+
+    mPlayerSkin.GetFinalTransforms(samples, mPlayerBoneMats);
+
+    SkinnedCB boneCB = {};
+    const size_t boneCount = std::min<size_t>(mPlayerBoneMats.size(), 96);
+    for (size_t i = 0; i < boneCount; ++i)
+        boneCB.gBoneTransforms[i] = mPlayerBoneMats[i];
+    mPlayerBonesCB = mLinearAllocator->AllocateConstant(boneCB);
+
+    const float invulnPulse = 0.5f + 0.5f * std::sin(mVisualTime * 22.0f);
+    // Dash i-frames should read as a soul dash, not as taking damage.
+    const bool blink = mGame.GetInvulnerableRemaining() > 0.0f &&
+                       !mGame.IsDashing() && invulnPulse > 0.55f;
+    Material* hitMaterial = mMaterials["playerHit"].get();
+
+    // The clips animate in place; the simulation owns ground position and yaw.
+    const XMMATRIX world =
+        XMMatrixRotationY(mSmoothPlayerYaw) *
+        XMMatrixTranslation(player.X, 0.0f, player.Z);
+
+    for (size_t i = 0; i < mPlayerPartItems.size(); ++i)
+    {
+        mPlayerPartItems[i]->Mat = blink ? hitMaterial : mPlayerPartMats[i];
+        StoreWorld(mPlayerPartItems[i], world);
+    }
+}
+
+void LitShapesApp::TriggerPlayerAction(const std::string& clipName)
+{
+    if (!mUseSkinnedPlayer || !mPlayerSkin.HasClip(clipName))
+        return;
+
+    auto priority = [](const std::string& name) -> int
+    {
+        if (name == "Hit")
+            return 3;
+        if (name == "Attack")
+            return 2;
+        if (name == "Cast")
+            return 1;
+        return 0;
+    };
+
+    if (!mPlayerAnim.ActionClip.empty())
+    {
+        // Hit reactions always interrupt; other actions never downgrade.
+        if (clipName != "Hit" && priority(clipName) <= priority(mPlayerAnim.ActionClip))
+            return;
+    }
+
+    mPlayerAnim.ActionClip = clipName;
+    mPlayerAnim.ActionTime = 0.0f;
+    mPlayerAnim.ActionDuration = mPlayerSkin.GetClipDuration(clipName);
+    if (mPlayerAnim.ActionDuration <= 0.0f)
+        mPlayerAnim.ActionClip.clear();
+}
+
+void LitShapesApp::ResetPlayerAnimation()
+{
+    mPlayerAnim = PlayerAnimState{};
 }
 
 void LitShapesApp::UpdateEnemyVisuals()
@@ -2125,13 +2316,14 @@ void LitShapesApp::UpdateSlashVisual()
     if (mSlashArc == nullptr)
         return;
 
-    const bool visible = mSwingTimer > 0.07f;
+    const bool visible = mSwingTimer > 0.12f && mSwingTimer <= PlayerSwingDuration;
     mSlashArc->Visible = visible;
     if (!visible)
         return;
 
     const SurvivalGame::Player& player = mGame.GetPlayer();
-    const float progress = Clampf(1.0f - (mSwingTimer - 0.07f) / 0.15f, 0.0f, 1.0f);
+    const float progress = Clampf(
+        1.0f - (mSwingTimer - 0.12f) / (PlayerSwingDuration - 0.12f), 0.0f, 1.0f);
 
     StoreWorld(mSlashArc,
                XMMatrixScaling(5.0f, 5.0f, 1.0f) *
@@ -2748,6 +2940,17 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
                     mGame.GetPylonCount());
         ImGui::Text("WINDUPS    %d", mGame.GetWindupCount());
         ImGui::Text("PLAYER     %.1f %.1f", mGame.GetPlayer().X, mGame.GetPlayer().Z);
+        ImGui::Text("SKIN       %s clips=%d",
+                    mUseSkinnedPlayer ? "skinned" : (mUseKnightModel ? "static" : "ghost"),
+                    (int)mPlayerClips.size());
+        if (mUseSkinnedPlayer)
+        {
+            const SurvivalGame::Player& player = mGame.GetPlayer();
+            const float speed = std::sqrt(player.VelX * player.VelX + player.VelZ * player.VelZ);
+            ImGui::Text("ANIM       %s%s  spd=%.1f",
+                        mPlayerAnim.ActionClip.empty() ? "locomotion" : mPlayerAnim.ActionClip.c_str(),
+                        mPlayerAnim.ActionClip.empty() ? "" : " (action)", speed);
+        }
         ImGui::Text("CAMERA     yaw %.2f pitch %.2f", mCameraYaw, mCameraPitch);
         ImGui::Text("AUDIO      %s", mAudio.IsEnabled() ? "on" : "off");
         ImGui::Separator();
@@ -2871,6 +3074,7 @@ void LitShapesApp::StartGame()
     mTrailBoltCursor = 0;
     mSwingTimer = 0.0f;
     mSmoothPlayerYaw = 0.0f;
+    ResetPlayerAnimation();
     mVictoryNewBest = false;
     mMeleeWasDown = d3dUtil::IsKeyDown('J') || d3dUtil::IsKeyDown(VK_LBUTTON);
     mBoltWasDown = d3dUtil::IsKeyDown('K') || d3dUtil::IsKeyDown(VK_RBUTTON);
@@ -2911,6 +3115,7 @@ void LitShapesApp::RestartGame()
     mTrailBoltCursor = 0;
     mSwingTimer = 0.0f;
     mSmoothPlayerYaw = 0.0f;
+    ResetPlayerAnimation();
     mVictoryNewBest = false;
     mMeleeWasDown = d3dUtil::IsKeyDown('J') || d3dUtil::IsKeyDown(VK_LBUTTON);
     mBoltWasDown = d3dUtil::IsKeyDown('K') || d3dUtil::IsKeyDown(VK_RBUTTON);
@@ -2949,6 +3154,9 @@ void LitShapesApp::ReturnToMenu()
     mScreenFlash = 0.0f;
     mShakeTime = 0.0f;
     mFovKick = 0.0f;
+    mSwingTimer = 0.0f;
+    mSmoothPlayerYaw = 0.0f;
+    ResetPlayerAnimation();
     for (auto& particle : mTrailParticles)
         particle.Age = particle.Lifetime;
     for (RenderItem* item : mTrailItems)
@@ -3127,6 +3335,7 @@ void LitShapesApp::ProcessGameEvents()
             AddCameraShake(0.45f, 0.30f);
             mAudio.PlayPlayerHit();
             mAudio.StopAllCharges();
+            TriggerPlayerAction("Hit");
             break;
 
         case SurvivalGame::EventType::DashStarted:
@@ -3135,7 +3344,8 @@ void LitShapesApp::ProcessGameEvents()
             break;
 
         case SurvivalGame::EventType::MeleeSwung:
-            mSwingTimer = 0.22f;
+            mSwingTimer = PlayerSwingDuration;
+            TriggerPlayerAction("Attack");
             mAudio.PlaySwing();
             break;
 
@@ -3146,6 +3356,7 @@ void LitShapesApp::ProcessGameEvents()
             break;
 
         case SurvivalGame::EventType::BoltFired:
+            TriggerPlayerAction("Cast");
             mAudio.PlayBoltFire(0.0f);
             break;
 

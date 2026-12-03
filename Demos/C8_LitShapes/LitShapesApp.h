@@ -5,6 +5,7 @@
 #include "../../Common/UploadBuffer.h"
 #include "../../Common/MeshGen.h"
 #include "../../Common/DescriptorUtil.h"
+#include "../../Common/SkinnedData.h"
 #include "FrameResource.h"
 #include "SurvivalGame.h"
 #include "ProceduralAudio.h"
@@ -17,6 +18,7 @@ enum class RenderLayer : int
 {
     Sky = 0,
     Opaque,
+    Skinned,
     FxOpaque,
     FxAdditive,
     Count
@@ -150,6 +152,9 @@ private:
     void UpdateSkyVisuals();
     void UpdatePlayerVisuals(float dt);
     void UpdateKnightVisuals(const SurvivalGame::Player& player, float dt);
+    void UpdateSkinnedPlayerVisuals(const SurvivalGame::Player& player, float dt);
+    void TriggerPlayerAction(const std::string& clipName);
+    void ResetPlayerAnimation();
     void UpdateEnemyVisuals();
     void UpdateZombieVisuals(float dt);
     void UpdateFireballVisuals();
@@ -193,6 +198,7 @@ private:
     std::unordered_map<std::string, Microsoft::WRL::ComPtr<ID3D12PipelineState>> mPSOs;
 
     std::vector<D3D12_INPUT_ELEMENT_DESC> mInputLayout;
+    std::vector<D3D12_INPUT_ELEMENT_DESC> mSkinnedInputLayout;
 
     std::vector<std::unique_ptr<RenderItem>> mAllRitems;
     std::vector<RenderItem*> mRitemLayer[(int)RenderLayer::Count];
@@ -211,13 +217,31 @@ private:
     RenderItem* mGhostLanternCore = nullptr;
     RenderItem* mGhostLanternHalo = nullptr;
 
-    // Player avatar comes from Models/player/manifest.txt. When the manifest is
-    // missing the app falls back to the procedural ghost built above.
+    // Player avatar comes from Models/player_skinned when available, otherwise
+    // the legacy static knight or the procedural ghost.
     std::vector<TxtModelPart> mPlayerParts;
     std::vector<RenderItem*> mPlayerPartItems;
     std::vector<Material*> mPlayerPartMats;
     bool mUseKnightModel = false;
+    bool mUseSkinnedPlayer = false;
     float mSmoothPlayerYaw = 0.0f;
+
+    // GPU skinning for the player: shared skeleton, per-frame bone palette and
+    // the animation state machine (locomotion + one-shot actions).
+    SkinnedData mPlayerSkin;
+    std::vector<std::string> mPlayerClips;
+    DirectX::GraphicsResource mPlayerBonesCB;
+    std::vector<DirectX::XMFLOAT4X4> mPlayerBoneMats;
+    struct PlayerAnimState
+    {
+        float IdleTime = 0.0f;
+        float WalkTime = 0.0f;
+        float RunTime = 0.0f;
+        std::string ActionClip;
+        float ActionTime = 0.0f;
+        float ActionDuration = 0.0f;
+    };
+    PlayerAnimState mPlayerAnim;
 
     // Blender-authored graveyard props and the risen enemy.
     std::unordered_map<std::string, PropSet> mPropTypes;

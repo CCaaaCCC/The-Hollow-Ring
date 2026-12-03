@@ -177,6 +177,10 @@ class Builder:
         self.mats = {}
         self.geo = {}
         self.stack = [Matrix.Identity(4)]
+        # Optional rig: list of (name, parent, head, tail) in game space. Only
+        # the knight uses it; other assets stay static meshes.
+        self.rig = None
+        self.armature = None
 
     def material(self, name, target_rgb, roughness=0.85):
         self.mats[name] = (authored(target_rgb), roughness)
@@ -187,13 +191,14 @@ class Builder:
     def pop(self):
         self.stack.pop()
 
-    def _add(self, matname, verts, faces):
+    def _add(self, matname, verts, faces, bone=None):
         if _signed_volume(verts, faces) < 0.0:
             faces = _flip_faces(faces)
-        bucket = self.geo.setdefault(matname, [[], []])
+        bucket = self.geo.setdefault(matname, [[], [], []])
         base = len(bucket[0])
         bucket[0].extend(verts)
         bucket[1].extend([tuple(i + base for i in f) for f in faces])
+        bucket[2].extend([bone] * len(verts))
 
     def _place(self, mat, verts, loc, rot, scale):
         M = (self.stack[-1]
@@ -202,30 +207,30 @@ class Builder:
              @ Matrix.Diagonal(Vector((scale[0], scale[1], scale[2], 1.0))))
         return [tuple(M @ Vector(v)) for v in verts]
 
-    def box(self, mat, size, loc=(0, 0, 0), rot=(0, 0, 0)):
+    def box(self, mat, size, loc=(0, 0, 0), rot=(0, 0, 0), bone=None):
         v, f = box_data(*size)
-        self._add(mat, self._place(mat, v, loc, rot, (1, 1, 1)), f)
+        self._add(mat, self._place(mat, v, loc, rot, (1, 1, 1)), f, bone)
 
     def cyl(self, mat, r1, r2, depth, loc=(0, 0, 0), rot=(0, 0, 0),
-            seg=10, scale=(1, 1, 1)):
+            seg=10, scale=(1, 1, 1), bone=None):
         v, f = cyl_data(r1, r2, depth, seg)
-        self._add(mat, self._place(mat, v, loc, rot, scale), f)
+        self._add(mat, self._place(mat, v, loc, rot, scale), f, bone)
 
     def sphere(self, mat, r, loc=(0, 0, 0), scale=(1, 1, 1), rot=(0, 0, 0),
-               u=10, v=6):
+               u=10, v=6, bone=None):
         verts, faces = sphere_data(r, u, v)
-        self._add(mat, self._place(mat, verts, loc, rot, scale), faces)
+        self._add(mat, self._place(mat, verts, loc, rot, scale), faces, bone)
 
     def torus(self, mat, major_r, tube_r, loc=(0, 0, 0), rot=(0, 0, 0),
-              seg=16, tube_seg=6):
+              seg=16, tube_seg=6, bone=None):
         verts, faces = torus_data(major_r, tube_r, seg, tube_seg)
-        self._add(mat, self._place(mat, verts, loc, rot, (1, 1, 1)), faces)
+        self._add(mat, self._place(mat, verts, loc, rot, (1, 1, 1)), faces, bone)
 
     def bounds(self):
         lo = [1e9, 1e9, 1e9]
         hi = [-1e9, -1e9, -1e9]
-        for verts, _faces in self.geo.values():
-            for v in verts:
+        for bucket in self.geo.values():
+            for v in bucket[0]:
                 for i in range(3):
                     lo[i] = min(lo[i], v[i])
                     hi[i] = max(hi[i], v[i])
@@ -236,16 +241,34 @@ class Builder:
 
     def triangle_count(self):
         total = 0
-        for _verts, faces in self.geo.values():
-            for f in faces:
+        for bucket in self.geo.values():
+            for f in bucket[1]:
                 total += max(0, len(f) - 2)
         return total
 
     def emit(self, prefix):
         """Create one Blender object per material (Z-up, -Y forward)."""
         to_blender = Matrix.Rotation(PI * 0.5, 4, 'X')
+        arm_obj = None
+
+        if self.rig:
+            arm_data = bpy.data.armatures.new('%s_armature' % prefix)
+            arm_obj = bpy.data.objects.new('%s_armature' % prefix, arm_data)
+            bpy.context.collection.objects.link(arm_obj)
+            bpy.context.view_layer.objects.active = arm_obj
+            bpy.ops.object.mode_set(mode='EDIT')
+            for name, parent, head, tail in self.rig:
+                bone = arm_data.edit_bones.new(name)
+                bone.head = to_blender @ Vector(head)
+                bone.tail = to_blender @ Vector(tail)
+                if parent:
+                    bone.parent = arm_data.edit_bones[parent]
+            bpy.ops.object.mode_set(mode='OBJECT')
+            self.armature = arm_obj
+
         objects = []
-        for matname, (verts, faces) in self.geo.items():
+        for matname, bucket in self.geo.items():
+            verts, faces, bones = bucket
             mesh = bpy.data.meshes.new('%s_%s' % (prefix, matname))
             mesh.from_pydata([tuple(to_blender @ Vector(v)) for v in verts],
                              [], faces)
@@ -265,6 +288,19 @@ class Builder:
 
             ob = bpy.data.objects.new('%s_%s' % (prefix, matname), mesh)
             bpy.context.collection.objects.link(ob)
+
+            if arm_obj is not None:
+                groups = {}
+                for index, bone in enumerate(bones):
+                    if bone:
+                        groups.setdefault(bone, []).append(index)
+                for bone, indices in groups.items():
+                    vg = ob.vertex_groups.new(name=bone)
+                    vg.add(indices, 1.0, 'REPLACE')
+                modifier = ob.modifiers.new('Armature', 'ARMATURE')
+                modifier.object = arm_obj
+                ob.parent = arm_obj
+
             objects.append(ob)
         return objects
 
@@ -433,6 +469,31 @@ def build_pillar_broken(b):
         b.box('stone', (0.22, 0.14, 0.26), (x, 0.07, z), (0.1, a, 0.12))
 
 
+KNIGHT_BONES = [
+    ('Root', None, (0, 0, 0), (0, 0.96, 0)),
+    ('Hips', 'Root', (0, 0.96, 0), (0, 1.10, 0)),
+    ('Chest', 'Hips', (0, 1.10, 0), (0, 1.50, 0)),
+    ('Neck', 'Chest', (0, 1.50, 0), (0, 1.58, 0)),
+    ('Head', 'Neck', (0, 1.58, 0), (0, 1.85, 0)),
+    ('Shoulder.L', 'Chest', (-0.13, 1.45, 0), (-0.285, 1.45, 0)),
+    ('UpperArm.L', 'Shoulder.L', (-0.285, 1.45, 0), (-0.305, 1.13, 0)),
+    ('Forearm.L', 'UpperArm.L', (-0.305, 1.13, 0), (-0.325, 0.86, 0)),
+    ('Hand.L', 'Forearm.L', (-0.325, 0.86, 0), (-0.335, 0.76, 0)),
+    ('Shoulder.R', 'Chest', (0.13, 1.45, 0), (0.285, 1.45, 0)),
+    ('UpperArm.R', 'Shoulder.R', (0.285, 1.45, 0), (0.305, 1.13, 0)),
+    ('Forearm.R', 'UpperArm.R', (0.305, 1.13, 0), (0.325, 0.86, 0)),
+    ('Hand.R', 'Forearm.R', (0.325, 0.86, 0), (0.335, 0.76, 0)),
+    ('Thigh.L', 'Hips', (-0.125, 0.96, 0), (-0.13, 0.54, 0)),
+    ('Shin.L', 'Thigh.L', (-0.13, 0.54, 0), (-0.13, 0.10, 0)),
+    ('Foot.L', 'Shin.L', (-0.13, 0.10, 0), (-0.13, 0.065, 0.22)),
+    ('Thigh.R', 'Hips', (0.125, 0.96, 0), (0.13, 0.54, 0)),
+    ('Shin.R', 'Thigh.R', (0.13, 0.54, 0), (0.13, 0.10, 0)),
+    ('Foot.R', 'Shin.R', (0.13, 0.10, 0), (0.13, 0.065, 0.22)),
+    ('Sword', 'Hand.R', (0.335, 0.90, 0.06), (0.335, 0.10, 0.06)),
+    ('Shield', 'Forearm.L', (-0.415, 1.05, 0.03), (-0.45, 1.05, 0.03)),
+]
+
+
 def build_knight(b):
     b.material('steel', (0.42, 0.45, 0.52), 0.45)
     b.material('steelDark', (0.17, 0.18, 0.21), 0.55)
@@ -443,48 +504,243 @@ def build_knight(b):
     b.material('void', (0.02, 0.02, 0.025), 1.0)
 
     for s in (-1, 1):
+        side = 'L' if s < 0 else 'R'
         x = s * 0.13
-        b.box('steelDark', (0.17, 0.13, 0.32), (x, 0.065, 0.03))
-        b.cyl('steel', 0.085, 0.072, 0.40, (x, 0.33, 0), seg=8)
-        b.sphere('steelDark', 0.092, (x, 0.54, 0.015), (1, 0.85, 1), u=8, v=5)
-        b.cyl('steel', 0.097, 0.082, 0.38, (s * 0.125, 0.75, 0), seg=8)
-    b.box('steelDark', (0.36, 0.18, 0.24), (0, 0.96, 0))
-    b.box('leather', (0.385, 0.06, 0.26), (0, 1.04, 0))
-    b.box('gold', (0.075, 0.075, 0.05), (0, 1.04, 0.135))
+        b.box('steelDark', (0.17, 0.13, 0.32), (x, 0.065, 0.03),
+              bone='Foot.' + side)
+        b.cyl('steel', 0.085, 0.072, 0.40, (x, 0.33, 0), seg=8,
+              bone='Shin.' + side)
+        b.sphere('steelDark', 0.092, (x, 0.54, 0.015), (1, 0.85, 1), u=8, v=5,
+                 bone='Shin.' + side)
+        b.cyl('steel', 0.097, 0.082, 0.38, (s * 0.125, 0.75, 0), seg=8,
+              bone='Thigh.' + side)
+    b.box('steelDark', (0.36, 0.18, 0.24), (0, 0.96, 0), bone='Hips')
+    b.box('leather', (0.385, 0.06, 0.26), (0, 1.04, 0), bone='Hips')
+    b.box('gold', (0.075, 0.075, 0.05), (0, 1.04, 0.135), bone='Hips')
 
-    b.cyl('steel', 0.265, 0.215, 0.46, (0, 1.28, 0), seg=8, scale=(1, 1, 0.74))
-    b.box('gold', (0.085, 0.34, 0.02), (0, 1.30, 0.145))
-    b.box('gold', (0.30, 0.05, 0.02), (0, 1.19, 0.145))
+    b.cyl('steel', 0.265, 0.215, 0.46, (0, 1.28, 0), seg=8,
+          scale=(1, 1, 0.74), bone='Chest')
+    b.box('gold', (0.085, 0.34, 0.02), (0, 1.30, 0.145), bone='Chest')
+    b.box('gold', (0.30, 0.05, 0.02), (0, 1.19, 0.145), bone='Chest')
 
     for s in (-1, 1):
-        b.sphere('steel', 0.135, (s * 0.285, 1.45, 0), (1.15, 0.82, 1), u=10, v=6)
-        b.cyl('steelDark', 0.066, 0.060, 0.34, (s * 0.305, 1.28, 0.01), seg=7)
-        b.cyl('steel', 0.062, 0.054, 0.30, (s * 0.315, 1.00, 0.03), seg=7)
-        b.box('leather', (0.095, 0.10, 0.095), (s * 0.325, 0.83, 0.04))
+        side = 'L' if s < 0 else 'R'
+        b.sphere('steel', 0.135, (s * 0.285, 1.45, 0), (1.15, 0.82, 1),
+                 u=10, v=6, bone='Shoulder.' + side)
+        b.cyl('steelDark', 0.066, 0.060, 0.34, (s * 0.305, 1.28, 0.01),
+              seg=7, bone='UpperArm.' + side)
+        b.cyl('steel', 0.062, 0.054, 0.30, (s * 0.315, 1.00, 0.03),
+              seg=7, bone='Forearm.' + side)
+        b.box('leather', (0.095, 0.10, 0.095), (s * 0.325, 0.83, 0.04),
+              bone='Hand.' + side)
 
-    b.cyl('steelDark', 0.072, 0.072, 0.10, (0, 1.55, 0), seg=8)
-    b.sphere('steel', 0.148, (0, 1.66, 0), (1, 1.04, 1.04), u=12, v=8)
-    b.box('steelDark', (0.205, 0.085, 0.06), (0, 1.63, 0.12))
-    b.box('void', (0.165, 0.016, 0.014), (0, 1.645, 0.152))
-    b.box('cloth', (0.035, 0.10, 0.24), (0, 1.83, -0.02))
-    b.box('cloth', (0.030, 0.08, 0.17), (0, 1.77, -0.16))
-    b.box('cloth', (0.026, 0.06, 0.11), (0, 1.70, -0.26))
+    b.cyl('steelDark', 0.072, 0.072, 0.10, (0, 1.55, 0), seg=8, bone='Neck')
+    b.sphere('steel', 0.148, (0, 1.66, 0), (1, 1.04, 1.04), u=12, v=8,
+             bone='Head')
+    b.box('steelDark', (0.205, 0.085, 0.06), (0, 1.63, 0.12), bone='Head')
+    b.box('void', (0.165, 0.016, 0.014), (0, 1.645, 0.152), bone='Head')
+    b.box('cloth', (0.035, 0.10, 0.24), (0, 1.83, -0.02), bone='Head')
+    b.box('cloth', (0.030, 0.08, 0.17), (0, 1.77, -0.16), bone='Head')
+    b.box('cloth', (0.026, 0.06, 0.11), (0, 1.70, -0.26), bone='Head')
 
-    b.box('cloth', (0.40, 0.78, 0.03), (0, 1.12, -0.18), (0.09, 0, 0))
-    b.box('cloth', (0.46, 0.32, 0.03), (0, 0.64, -0.22), (0.05, 0, 0))
+    b.box('cloth', (0.40, 0.78, 0.03), (0, 1.12, -0.18), (0.09, 0, 0),
+          bone='Chest')
+    b.box('cloth', (0.46, 0.32, 0.03), (0, 0.64, -0.22), (0.05, 0, 0),
+          bone='Hips')
 
-    b.cyl('leather', 0.023, 0.023, 0.15, (0.335, 0.88, 0.06), seg=6)
-    b.sphere('gold', 0.034, (0.335, 0.96, 0.06), u=6, v=4)
-    b.box('gold', (0.245, 0.05, 0.05), (0.335, 0.805, 0.06))
-    b.box('blade', (0.055, 0.72, 0.014), (0.335, 0.43, 0.06))
+    b.cyl('leather', 0.023, 0.023, 0.15, (0.335, 0.88, 0.06), seg=6,
+          bone='Sword')
+    b.sphere('gold', 0.034, (0.335, 0.96, 0.06), u=6, v=4, bone='Sword')
+    b.box('gold', (0.245, 0.05, 0.05), (0.335, 0.805, 0.06), bone='Sword')
+    b.box('blade', (0.055, 0.72, 0.014), (0.335, 0.43, 0.06), bone='Sword')
     b.cyl('blade', 0.039, 0.0, 0.12, (0.335, 0.01, 0.06),
-          (0, PI * 0.25, 0), 4)
+          (0, PI * 0.25, 0), 4, bone='Sword')
 
     b.cyl('steelDark', 0.27, 0.27, 0.055, (-0.415, 1.05, 0.03),
-          (0, 0, PI * 0.5), 14)
+          (0, 0, PI * 0.5), 14, bone='Shield')
     b.torus('gold', 0.255, 0.022, (-0.445, 1.05, 0.03),
-            (0, 0, PI * 0.5), 18, 5)
-    b.sphere('gold', 0.055, (-0.45, 1.05, 0.03), (0.55, 1, 1), u=8, v=5)
+            (0, 0, PI * 0.5), 18, 5, bone='Shield')
+    b.sphere('gold', 0.055, (-0.45, 1.05, 0.03), (0.55, 1, 1), u=8, v=5,
+             bone='Shield')
+
+    b.rig = KNIGHT_BONES
+
+
+def _pose_key(arm, frame, rotations, hips_offset=None):
+    """Keyframe pose-bone local rotations (degrees) and the hips offset."""
+    for name, rot in rotations.items():
+        pb = arm.pose.bones.get(name)
+        if pb is None:
+            continue
+        pb.rotation_mode = 'QUATERNION'
+        pb.rotation_quaternion = Euler(
+            tuple(math.radians(v) for v in rot), 'XYZ').to_quaternion()
+        pb.keyframe_insert('rotation_quaternion', frame=frame)
+    if hips_offset is not None:
+        pb = arm.pose.bones['Hips']
+        pb.location = Vector((0.0, hips_offset, 0.0))
+        pb.keyframe_insert('location', frame=frame)
+
+
+def _walk_pose(sign):
+    return {
+        'Thigh.L': (-25.0 * sign, 0, 0),
+        'Thigh.R': (25.0 * sign, 0, 0),
+        'Shin.L': (10.0 if sign > 0 else 35.0, 0, 0),
+        'Shin.R': (35.0 if sign > 0 else 10.0, 0, 0),
+        'Foot.L': (-8.0 if sign > 0 else -15.0, 0, 0),
+        'Foot.R': (-15.0 if sign > 0 else -8.0, 0, 0),
+        'UpperArm.L': (20.0 * sign, 0, 0),
+        'UpperArm.R': (-20.0 * sign, 0, 0),
+        'Forearm.L': (10.0, 0, 0),
+        'Forearm.R': (10.0, 0, 0),
+        'Chest': (0, 4.0 * sign, 0),
+        'Head': (0, -3.0 * sign, 0),
+    }
+
+
+def _run_pose(sign):
+    return {
+        'Thigh.L': (-40.0 * sign, 0, 0),
+        'Thigh.R': (40.0 * sign, 0, 0),
+        'Shin.L': (20.0 if sign > 0 else 60.0, 0, 0),
+        'Shin.R': (60.0 if sign > 0 else 20.0, 0, 0),
+        'Foot.L': (-10.0 if sign > 0 else -20.0, 0, 0),
+        'Foot.R': (-20.0 if sign > 0 else -10.0, 0, 0),
+        'UpperArm.L': (35.0 * sign, 0, 0),
+        'UpperArm.R': (-35.0 * sign, 0, 0),
+        'Forearm.L': (55.0, 0, 0),
+        'Forearm.R': (55.0, 0, 0),
+        'Chest': (8.0, 6.0 * sign, 0),
+        'Head': (-4.0, -4.0 * sign, 0),
+    }
+
+
+def build_knight_actions(arm):
+    """Author the six locomotion/combat clips and expose them as NLA tracks."""
+    scene = bpy.context.scene
+    scene.render.fps = 30
+    scene.frame_start = 0
+    scene.frame_end = 60
+    arm.animation_data_create()
+
+    clips = {
+        'Idle': (60, [
+            (0, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                 'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0)}, 0.0),
+            (30, {'Chest': (1.5, 0, 0.8), 'Head': (-1.2, 2.0, 0),
+                  'UpperArm.L': (2.0, 0, 0), 'UpperArm.R': (-2.0, 0, 0)}, 0.008),
+            (60, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                  'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0)}, 0.0),
+        ]),
+        'Walk': (30, [
+            (0, _walk_pose(1.0), -0.010),
+            (7, {'Thigh.L': (0, 0, 0), 'Thigh.R': (0, 0, 0),
+                 'Shin.L': (8, 0, 0), 'Shin.R': (8, 0, 0),
+                 'Foot.L': (-4, 0, 0), 'Foot.R': (-4, 0, 0),
+                 'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                 'Forearm.L': (10, 0, 0), 'Forearm.R': (10, 0, 0),
+                 'Chest': (0, 0, 0), 'Head': (0, 0, 0)}, 0.012),
+            (15, _walk_pose(-1.0), -0.010),
+            (22, {'Thigh.L': (0, 0, 0), 'Thigh.R': (0, 0, 0),
+                  'Shin.L': (8, 0, 0), 'Shin.R': (8, 0, 0),
+                  'Foot.L': (-4, 0, 0), 'Foot.R': (-4, 0, 0),
+                  'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                  'Forearm.L': (10, 0, 0), 'Forearm.R': (10, 0, 0),
+                  'Chest': (0, 0, 0), 'Head': (0, 0, 0)}, 0.012),
+            (30, _walk_pose(1.0), -0.010),
+        ]),
+        'Run': (18, [
+            (0, _run_pose(1.0), 0.000),
+            (5, {'Thigh.L': (-10, 0, 0), 'Thigh.R': (10, 0, 0),
+                 'Shin.L': (25, 0, 0), 'Shin.R': (25, 0, 0),
+                 'Foot.L': (-10, 0, 0), 'Foot.R': (-10, 0, 0),
+                 'UpperArm.L': (10, 0, 0), 'UpperArm.R': (-10, 0, 0),
+                 'Forearm.L': (55, 0, 0), 'Forearm.R': (55, 0, 0),
+                 'Chest': (8, 0, 0), 'Head': (-4, 0, 0)}, 0.03),
+            (9, _run_pose(-1.0), 0.000),
+            (14, {'Thigh.L': (-10, 0, 0), 'Thigh.R': (10, 0, 0),
+                  'Shin.L': (25, 0, 0), 'Shin.R': (25, 0, 0),
+                  'Foot.L': (-10, 0, 0), 'Foot.R': (-10, 0, 0),
+                  'UpperArm.L': (10, 0, 0), 'UpperArm.R': (-10, 0, 0),
+                  'Forearm.L': (55, 0, 0), 'Forearm.R': (55, 0, 0),
+                  'Chest': (8, 0, 0), 'Head': (-4, 0, 0)}, 0.03),
+            (18, _run_pose(1.0), 0.000),
+        ]),
+        'Attack': (12, [
+            (0, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                 'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                 'Forearm.R': (0, 0, 0)}, 0.0),
+            (3, {'Chest': (-4, -20, 0), 'Head': (0, -10, 0),
+                 'UpperArm.L': (-10, 0, 0), 'UpperArm.R': (40, 0, -50),
+                 'Forearm.R': (-30, 0, 0)}, 0.005),
+            (6, {'Chest': (6, 25, 0), 'Head': (0, 12, 0),
+                 'UpperArm.L': (20, 0, 0), 'UpperArm.R': (-70, 0, 30),
+                 'Forearm.R': (-10, 0, 0)}, -0.01),
+            (9, {'Chest': (2, 12, 0), 'Head': (0, 6, 0),
+                 'UpperArm.L': (8, 0, 0), 'UpperArm.R': (-35, 0, 40),
+                 'Forearm.R': (10, 0, 0)}, 0.0),
+            (12, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                  'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                  'Forearm.R': (0, 0, 0)}, 0.0),
+        ]),
+        'Cast': (12, [
+            (0, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                 'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                 'Forearm.R': (0, 0, 0)}, 0.0),
+            (4, {'Chest': (0, -8, 0), 'Head': (0, -4, 0),
+                 'UpperArm.L': (-6, 0, 0), 'UpperArm.R': (-40, 0, 10),
+                 'Forearm.R': (-50, 0, 0)}, 0.005),
+            (7, {'Chest': (5, 8, 0), 'Head': (0, 6, 0),
+                 'UpperArm.L': (15, 0, 0), 'UpperArm.R': (-85, 0, 0),
+                 'Forearm.R': (-5, 0, 0)}, -0.005),
+            (12, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                  'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                  'Forearm.R': (0, 0, 0)}, 0.0),
+        ]),
+        'Hit': (9, [
+            (0, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                 'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                 'Shin.L': (0, 0, 0), 'Shin.R': (0, 0, 0)}, 0.0),
+            (2, {'Chest': (-12, 0, 0), 'Head': (-15, 0, 0),
+                 'UpperArm.L': (20, 0, 10), 'UpperArm.R': (15, 0, -10),
+                 'Shin.L': (12, 0, 0), 'Shin.R': (12, 0, 0)}, -0.03),
+            (5, {'Chest': (-5, 0, 0), 'Head': (-6, 0, 0),
+                 'UpperArm.L': (8, 0, 4), 'UpperArm.R': (6, 0, -4),
+                 'Shin.L': (5, 0, 0), 'Shin.R': (5, 0, 0)}, -0.012),
+            (9, {'Chest': (0, 0, 0), 'Head': (0, 0, 0),
+                 'UpperArm.L': (0, 0, 0), 'UpperArm.R': (0, 0, 0),
+                 'Shin.L': (0, 0, 0), 'Shin.R': (0, 0, 0)}, 0.0),
+        ]),
+    }
+
+    for name, (length, keys) in clips.items():
+        action = bpy.data.actions.new(name)
+        action.use_fake_user = True
+        arm.animation_data.action = action
+
+        for pb in arm.pose.bones:
+            pb.rotation_mode = 'QUATERNION'
+            pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+            pb.location = (0.0, 0.0, 0.0)
+
+        for frame, rotations, hips_offset in keys:
+            _pose_key(arm, frame, rotations, hips_offset)
+
+        track = arm.animation_data.nla_tracks.new()
+        track.name = name
+        strip = track.strips.new(name, 0, action)
+        if len(action.slots) > 0:
+            strip.action_slot = action.slots[0]
+        strip.action_frame_start = 0
+        strip.action_frame_end = length
+        arm.animation_data.action = None
+
+    for pb in arm.pose.bones:
+        pb.rotation_mode = 'QUATERNION'
+        pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+        pb.location = (0.0, 0.0, 0.0)
+
 
 
 def build_ritual_pylon(b):
@@ -651,7 +907,9 @@ def setup_preview(scene, builder):
 def export_glb(scene, path):
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB',
                               use_selection=False, export_apply=True,
-                              export_yup=True)
+                              export_yup=True, export_animations=True,
+                              export_animation_mode='ACTIONS',
+                              export_skins=True, export_force_sampling=True)
 
 
 def run_asset(name, out_dir, preview_dir):
@@ -659,6 +917,8 @@ def run_asset(name, out_dir, preview_dir):
     ASSETS[name](builder)
 
     objects = builder.emit(name)
+    if builder.armature is not None:
+        build_knight_actions(builder.armature)
     tris = builder.triangle_count()
     print('[asset] %-14s objects=%d tris=%d' %
           (name, builder.object_count(), tris))
@@ -667,6 +927,17 @@ def run_asset(name, out_dir, preview_dir):
     export_glb(bpy.context.scene, out_path)
 
     if preview_dir:
+        # Export is done; reset the pose and mute the NLA tracks so the preview
+        # shows the bind pose instead of a stacked animation frame.
+        if builder.armature is not None and builder.armature.animation_data:
+            builder.armature.animation_data.action = None
+            for track in builder.armature.animation_data.nla_tracks:
+                track.mute = True
+            for pb in builder.armature.pose.bones:
+                pb.rotation_mode = 'QUATERNION'
+                pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+                pb.location = (0.0, 0.0, 0.0)
+
         setup_preview(bpy.context.scene, builder)
         png = os.path.join(preview_dir, 'blender_%s.png' % name)
         bpy.context.scene.render.filepath = png

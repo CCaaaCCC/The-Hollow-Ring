@@ -31,6 +31,8 @@ copy /Y "%ROOT%Shaders\*.h" "%ROOT%bin\Shaders\" >nul
 copy /Y "%ROOT%Models\skull.txt" "%ROOT%bin\Models\" >nul
 if not exist "%ROOT%bin\Models\player" mkdir "%ROOT%bin\Models\player"
 xcopy /Y /Q "%ROOT%Models\player\*.txt" "%ROOT%bin\Models\player\" >nul
+if not exist "%ROOT%bin\Models\player_skinned" mkdir "%ROOT%bin\Models\player_skinned"
+xcopy /Y /Q "%ROOT%Models\player_skinned\*.txt" "%ROOT%bin\Models\player_skinned\" >nul
 xcopy /Y /Q /I /E "%ROOT%Models\props\*" "%ROOT%bin\Models\props\" >nul
 xcopy /Y /Q /I "%ROOT%Models\zombie\*.txt" "%ROOT%bin\Models\zombie\" >nul
 copy /Y "%ROOT%External\dxc\bin\x64\dxcompiler.dll" "%ROOT%bin\" >nul

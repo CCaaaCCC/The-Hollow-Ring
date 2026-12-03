@@ -55,6 +55,19 @@ struct TxtModelPart
     float Roughness = 0.6f;
 };
 
+// Vertex layout for GPU skinning: position, normal, three bone weights and
+// four byte-sized bone indices. Matches the WEIGHTS/BONEINDICES input layout.
+struct SkinnedModelVertex
+{
+    DirectX::XMFLOAT3 Pos {};
+    DirectX::XMFLOAT3 Normal {};
+    DirectX::XMFLOAT3 BoneWeights {};
+    uint8_t BoneIndices[4] = { 0, 0, 0, 0 };
+};
+static_assert(sizeof(SkinnedModelVertex) == 40, "skinned vertex must pack to 40 bytes");
+
+class SkinnedData;
+
 inline void d3dSetDebugName(IDXGIObject* obj, const char* name)
 {
     if(obj)
@@ -156,6 +169,22 @@ public:
         DirectX::ResourceUploadBatch& uploadBatch,
         const std::string& manifestFilename,
         const std::string& geoNamePrefix);
+    // Skinned variant: each part file carries a SkinList block and the rig file
+    // supplies the bone hierarchy, inverse bind matrices and animation clips.
+    static std::unique_ptr<MeshGeometry> BuildSkinnedTxtModelGeometry(
+        ID3D12Device* device,
+        DirectX::ResourceUploadBatch& uploadBatch,
+        const std::string& filename,
+        const std::string& geoName,
+        const std::string& submeshName);
+    static std::vector<TxtModelPart> BuildSkinnedTxtModelGeometrySet(
+        ID3D12Device* device,
+        DirectX::ResourceUploadBatch& uploadBatch,
+        const std::string& manifestFilename,
+        const std::string& rigFilename,
+        const std::string& geoNamePrefix,
+        SkinnedData& skinInfo,
+        std::vector<std::string>& clipNames);
     static std::unique_ptr<MeshGeometry> LoadSimpleModelGeometry(
         ID3D12Device* device, 
         DirectX::ResourceUploadBatch& uploadBatch, 

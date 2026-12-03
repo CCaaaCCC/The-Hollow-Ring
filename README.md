@@ -249,7 +249,8 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 ├─ External/                    DirectXTK12、Dear ImGui、DXC（不要修改）
 ├─ Models/
 │  ├─ skull.txt                 骷髅模型（书例资源）
-│  ├─ player/                   玩家骑士（Blender 生成，7 个色组 + manifest.txt）
+│  ├─ player/                   玩家骑士静态回退模型（Blender 生成，7 个色组 + manifest.txt）
+│  ├─ player_skinned/           玩家骑士骨骼蒙皮模型 + player_rig.txt（6 个动画片段）
 │  ├─ zombie/                   僵尸（Blender 生成，4 个色组 + manifest.txt）
 │  ├─ props/                    墓园道具（每类一个目录：headstone_a、tree、crypt…）
 │  └─ src/                      外部与 Blender 原始文件（.glb 存档）
@@ -270,6 +271,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 - 全部 `Shaders/*.hlsl` 与 `*.h` → `bin\Shaders\`
 - `Models/skull.txt` → `bin\Models\`
 - `Models/player/*.txt`（骑士模型分组与 `manifest.txt`）→ `bin\Models\player\`
+- `Models/player_skinned/*.txt`（蒙皮骑士 + `player_rig.txt`）→ `bin\Models\player_skinned\`
 - `Models/zombie/*.txt` → `bin\Models\zombie\`
 - `Models/props/**`（每种道具一个子目录）→ `bin\Models\props\`
 - `dxcompiler.dll`、`dxil.dll` → `bin\`
@@ -350,14 +352,14 @@ PylonDamaged / PylonDestroyed / GuardTriggered / VictoryReached
 
 游戏在初始化时一次性创建所有 `RenderItem`，运行中只更新可见性和世界矩阵：
 
-- 玩家骑士的 7 个颜色分组（由 `Models/player/manifest.txt` 驱动）
+- 玩家骑士的 7 个颜色分组（优先加载 `Models/player_skinned/manifest.txt`，失败时回退到 `Models/player/manifest.txt`）
 - 跟随玩家的幽火核心与光晕
 - 3 个僵尸演员（每个含模型色组部件 + 2 个 FX 眼睛；模型缺失时回退为盒/球简模）
 - 6 个敌人蓄力球
 - 6 个地面预警光圈
 - 12 个火球核心与 12 个光晕
 - 4 个魂火弹核心与 4 个光晕
-- 1 个挥剑弧光 quad（`FX_SLASH`，0.15 秒生命周期）
+- 1 个挥剑弧光 quad（`FX_SLASH`，与 0.4 秒挥剑动画同步）
 - 6 个仪式柱演员：每根含模型色组部件（缺失时回退为石座 + 石柱 + 水晶）、青色水晶发光球、警戒/HP 圈和摧毁后的焦痕
 - 96 个加法混合拖尾（火球橙 / 冲刺与魂火弹青色魂火共用池）
 - 天空穹顶、仪式场地、16 根 Blender 仪式石柱、墓园道具（圆顶/哥特墓碑、凯尔特十字、枯树、陵墓、铁栅栏、方尖碑、石灯笼、坟丘、远山）和装饰骷髅
@@ -509,7 +511,7 @@ Debug 构建会为运行时编译的 Shader 写入 `bin\HLSL PDB\`。
 4. 写入 `MaterialData::DiffuseMapIndex`
 5. 在 Shader 中使用 `ResourceDescriptorHeap[index]`
 
-`.m3d` 模型可以走 `LoadM3d`/`SkinnedData`，但目前 `bin\Models` 只暂存 `skull.txt`、`player/`、`zombie/` 与 `props/`。
+`.m3d` 模型可以走 `LoadM3d`/`SkinnedData`，但目前 `bin\Models` 只暂存 `skull.txt`、`player/`、`player_skinned/`、`zombie/` 与 `props/`。
 
 ### 用 Blender 制作 / 替换模型
 
@@ -536,20 +538,24 @@ python tools/glb_to_model.py Models/src/blender/knight.glb Models/player --heigh
 - 道具目录名需要与 `LitShapesApp.cpp` 中的 `propNames` 列表一致；新增道具还需在 `BuildGraveyard()` 里安排落位。
 - 每个资产按材质拆成多个 `*_XX.txt`，`manifest.txt` 第一行是注释，之后每行 `文件名 R G B roughness`。
 
-### 替换玩家模型
+### 玩家骑士骨骼动画
 
-玩家骑士是静态网格，按材质颜色拆成多个 `Models/player/player_XX.txt`（项目文本格式），由 `Models/player/manifest.txt` 描述每个分组的颜色与粗糙度：
+玩家骑士使用 GPU 骨骼蒙皮：`Models/player_skinned/` 由 `tools/blender_assets.py` 的骨架/动画导出，经 `tools/glb_to_model.py` 转换为项目文本格式。
 
-```text
-# file diffuseR diffuseG diffuseB roughness
-player_00.txt 0.170 0.180 0.210 0.550
-...
+- `manifest.txt` 与 `player_XX.txt`：每个材质色组一个蒙皮网格，顶点额外带 3 个权重和 4 个骨骼索引（`SkinCount: 4`）。
+- `player_rig.txt`：骨骼父级、逆绑定矩阵与 6 个动画片段（Idle / Walk / Run / Attack / Cast / Hit）的关键帧。
+- 运行时 `d3dUtil::BuildSkinnedTxtModelGeometrySet()` 加载几何与骨架；`SkinnedData` 负责片段插值和多片段混合；`UpdateSkinnedPlayerVisuals()` 按移动速度混合 Idle/Walk/Run，并由 `MeleeSwung` / `BoltFired` / `PlayerHit` 事件触发 Attack/Cast/Hit 一次性动作。
+- 渲染走 `RenderLayer::Skinned` + `skinned` PSO；`BasicLit.hlsl` 的 `SKINNED` 分支在 VS 中做蒙皮，骨骼矩阵从根签名 b2（`SkinnedCB`）读取。
+- 重新生成：
+
+```bat
+"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" --background --factory-startup ^
+  --python tools/blender_assets.py -- --asset knight --out Models/src/blender --preview .screenshots
+python tools/glb_to_model.py Models/src/blender/knight.glb Models/player_skinned --height 1.8 --prefix player
 ```
 
-- `d3dUtil::BuildTxtModelGeometrySet()` 读取 manifest，`BuildMaterials()` 为每个分组生成一个材质。
-- 换模型：把新的 GLB 放进 `Models/src/`，运行 `python tools/glb_to_model.py Models/src/xxx.glb Models/player`，再重新构建（脚本会按材质色分组、面向 +Z、缩放到 1.8 米、脚底落在 y=0）。
-- 缺文件或解析失败时 `BuildPlayerAvatar()` 自动回退到旧的程序化幽灵，不会崩溃。
-- 当前模型为静态姿态（无骨骼动画），移动/转向的手感由 `UpdateKnightVisuals()` 的程序化起伏、前倾和转向平滑提供；冲刺时使用青色魂火拖尾与 FOV 冲击强化速度感。
+- 回退顺序：`player_skinned` 加载成功 → 蒙皮动画；失败 → `Models/player/` 旧静态骑士 + `UpdateKnightVisuals()`；再失败 → 程序化幽灵。
+- 当前动画为原地动画，位移/转向/碰撞仍由 `SurvivalGame` 负责；攻击判定保持即时结算，不等待动画命中帧。
 
 ---
 
@@ -598,7 +604,7 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 - 镜头不与墓园道具做碰撞，靠近大型墓碑/陵墓时可能短暂穿入模型。
 - 玩家没有跳跃、格挡或火球弹反；近战挥剑与魂火弹是全部攻击手段。
 - 仪式柱守卫波次按固定槽位生成；槽位已满时会跳过对应兵种，不会为守卫额外扩容。
-- 玩家骑士、僵尸与全部道具都是静态网格（无骨骼动画）；动画感来自程序化的起伏、前倾、转向平滑、僵尸爬出/下沉与挥剑姿态。
+- 玩家骑士已使用骨骼蒙皮动画（Idle / Walk / Run / Attack / Cast / Hit）；僵尸与全部道具仍为静态网格，动画感来自程序化起伏、僵尸爬出/下沉等。
 - 结算后火球、僵尸和粒子会随游戏逻辑一起冻结。
 - 没有 HDR、Bloom、阴影贴图、SSAO 或体积雾；氛围由距离雾、加法混合、动态点光和程序化天穹构成。
 - 没有纹理资产，模型颜色来自 GLB 的材质基色分组。

@@ -440,6 +440,263 @@ std::vector<TxtModelPart> d3dUtil::BuildTxtModelGeometrySet(
     return parts;
 }
 
+namespace
+{
+    bool LoadSkinnedRigFile(const std::string& filename, SkinnedData& skinInfo,
+                            std::vector<std::string>& clipNames)
+    {
+        std::ifstream fin(filename);
+        if(!fin)
+            return false;
+
+        std::string token;
+        UINT boneCount = 0;
+        if(!(fin >> token >> boneCount) || token != "BoneCount:" || boneCount == 0)
+            return false;
+        if(!(fin >> token >> token) || token != "{")
+            return false;
+
+        std::vector<int> parents(boneCount);
+        std::vector<XMFLOAT4X4> offsets(boneCount);
+        for(UINT i = 0; i < boneCount; ++i)
+        {
+            UINT index = 0;
+            int parent = -1;
+            fin >> index >> parent;
+            if(!fin || index != i)
+                return false;
+
+            for(int r = 0; r < 4; ++r)
+                for(int c = 0; c < 4; ++c)
+                    fin >> offsets[i](r, c);
+
+            if(!fin || parent >= (int)i)
+                return false;
+            parents[i] = parent;
+        }
+
+        // Bone offsets are consumed by the shader as-is; this loader only
+        // requires the parent list to be topological (parents before children).
+        if(!(fin >> token) || token != "}")
+            return false;
+
+        UINT clipCount = 0;
+        if(!(fin >> token >> clipCount) || token != "ClipCount:")
+            return false;
+
+        std::unordered_map<std::string, AnimationClip> animations;
+        clipNames.clear();
+        for(UINT ci = 0; ci < clipCount; ++ci)
+        {
+            std::string clipName;
+            if(!(fin >> token >> clipName) || token != "Clip")
+                return false;
+            if(!(fin >> token) || token != "{")
+                return false;
+
+            AnimationClip clip;
+            clip.BoneAnimations.resize(boneCount);
+            for(UINT bi = 0; bi < boneCount; ++bi)
+            {
+                UINT boneIndex = 0;
+                UINT keyCount = 0;
+                if(!(fin >> token >> boneIndex) || token != "Bone" || boneIndex != bi)
+                    return false;
+                if(!(fin >> token >> keyCount) || token != "Keys:")
+                    return false;
+                if(!(fin >> token) || token != "{" || keyCount < 2)
+                    return false;
+
+                BoneAnimation& animation = clip.BoneAnimations[bi];
+                animation.Keyframes.resize(keyCount);
+                for(UINT k = 0; k < keyCount; ++k)
+                {
+                    Keyframe& keyframe = animation.Keyframes[k];
+                    fin >> keyframe.TimePos;
+                    fin >> keyframe.Translation.x >> keyframe.Translation.y >> keyframe.Translation.z;
+                    fin >> keyframe.Scale.x >> keyframe.Scale.y >> keyframe.Scale.z;
+                    fin >> keyframe.RotationQuat.x >> keyframe.RotationQuat.y
+                        >> keyframe.RotationQuat.z >> keyframe.RotationQuat.w;
+                }
+                if(!fin)
+                    return false;
+                if(!(fin >> token) || token != "}")
+                    return false;
+            }
+
+            if(!(fin >> token) || token != "}")
+                return false;
+
+            animations[clipName] = clip;
+            clipNames.push_back(clipName);
+        }
+
+        skinInfo.Set(parents, offsets, animations);
+        return true;
+    }
+}
+
+std::unique_ptr<MeshGeometry> d3dUtil::BuildSkinnedTxtModelGeometry(
+    ID3D12Device* device,
+    DirectX::ResourceUploadBatch& uploadBatch,
+    const std::string& filename,
+    const std::string& geoName,
+    const std::string& submeshName)
+{
+    std::ifstream fin(filename);
+    if(!fin)
+        return nullptr;
+
+    std::string token;
+    UINT vcount = 0;
+    UINT tcount = 0;
+    UINT skinCount = 0;
+    if(!(fin >> token >> vcount) || token != "VertexCount:")
+        return nullptr;
+    if(!(fin >> token >> tcount) || token != "TriangleCount:")
+        return nullptr;
+    if(!(fin >> token >> skinCount) || token != "SkinCount:")
+        return nullptr;
+    if(skinCount != 4 || vcount == 0 || tcount == 0)
+        return nullptr;
+
+    // VertexList (pos, normal, weights, joints) plus the opening brace.
+    if(!(fin >> token >> token >> token >> token >> token >> token))
+        return nullptr;
+
+    XMFLOAT3 vMinf3(+MathHelper::Infinity, +MathHelper::Infinity, +MathHelper::Infinity);
+    XMFLOAT3 vMaxf3(-MathHelper::Infinity, -MathHelper::Infinity, -MathHelper::Infinity);
+    XMVECTOR vMin = XMLoadFloat3(&vMinf3);
+    XMVECTOR vMax = XMLoadFloat3(&vMaxf3);
+
+    std::vector<SkinnedModelVertex> vertices(vcount);
+    for(UINT i = 0; i < vcount; ++i)
+    {
+        int indices[4] = {};
+        float w3 = 0.0f;
+        fin >> vertices[i].Pos.x >> vertices[i].Pos.y >> vertices[i].Pos.z;
+        fin >> vertices[i].Normal.x >> vertices[i].Normal.y >> vertices[i].Normal.z;
+        fin >> vertices[i].BoneWeights.x >> vertices[i].BoneWeights.y
+            >> vertices[i].BoneWeights.z >> w3;
+        fin >> indices[0] >> indices[1] >> indices[2] >> indices[3];
+        if(!fin)
+            return nullptr;
+
+        for(int k = 0; k < 4; ++k)
+        {
+            if(indices[k] < 0 || indices[k] > 255)
+                return nullptr;
+            vertices[i].BoneIndices[k] = (uint8_t)indices[k];
+        }
+
+        XMVECTOR P = XMLoadFloat3(&vertices[i].Pos);
+        vMin = XMVectorMin(vMin, P);
+        vMax = XMVectorMax(vMax, P);
+    }
+
+    BoundingBox bounds;
+    XMStoreFloat3(&bounds.Center, 0.5f * (vMin + vMax));
+    XMStoreFloat3(&bounds.Extents, 0.5f * (vMax - vMin));
+
+    if(!(fin >> token >> token >> token) || token != "{")
+        return nullptr;
+
+    std::vector<std::uint32_t> indices(3 * (size_t)tcount);
+    for(UINT i = 0; i < tcount * 3; ++i)
+        fin >> indices[i];
+    if(!fin)
+        return nullptr;
+
+    fin.close();
+
+    const UINT vbByteSize = (UINT)vertices.size() * sizeof(SkinnedModelVertex);
+    const UINT ibByteSize = (UINT)indices.size() * sizeof(std::uint32_t);
+
+    auto geo = std::make_unique<MeshGeometry>();
+    geo->Name = geoName;
+
+    geo->VertexBufferCPU.resize(vbByteSize);
+    CopyMemory(geo->VertexBufferCPU.data(), vertices.data(), vbByteSize);
+    geo->IndexBufferCPU.resize(ibByteSize);
+    CopyMemory(geo->IndexBufferCPU.data(), indices.data(), ibByteSize);
+
+    CreateStaticBuffer(device, uploadBatch,
+                       vertices.data(), vertices.size(), sizeof(SkinnedModelVertex),
+                       D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, &geo->VertexBufferGPU);
+
+    CreateStaticBuffer(device, uploadBatch,
+                       indices.data(), indices.size(), sizeof(std::uint32_t),
+                       D3D12_RESOURCE_STATE_INDEX_BUFFER, &geo->IndexBufferGPU);
+
+    geo->VertexByteStride = sizeof(SkinnedModelVertex);
+    geo->VertexBufferByteSize = vbByteSize;
+    geo->IndexFormat = DXGI_FORMAT_R32_UINT;
+    geo->IndexBufferByteSize = ibByteSize;
+
+    SubmeshGeometry submesh;
+    submesh.IndexCount = (UINT)indices.size();
+    submesh.StartIndexLocation = 0;
+    submesh.BaseVertexLocation = 0;
+    submesh.VertexCount = (UINT)vertices.size();
+    submesh.Bounds = bounds;
+    geo->DrawArgs[submeshName] = submesh;
+
+    return geo;
+}
+
+std::vector<TxtModelPart> d3dUtil::BuildSkinnedTxtModelGeometrySet(
+    ID3D12Device* device,
+    DirectX::ResourceUploadBatch& uploadBatch,
+    const std::string& manifestFilename,
+    const std::string& rigFilename,
+    const std::string& geoNamePrefix,
+    SkinnedData& skinInfo,
+    std::vector<std::string>& clipNames)
+{
+    std::vector<TxtModelPart> parts;
+
+    if(!LoadSkinnedRigFile(rigFilename, skinInfo, clipNames))
+        return parts;
+    if(skinInfo.BoneCount() == 0)
+        return parts;
+
+    std::ifstream manifest(manifestFilename);
+    if(!manifest)
+        return parts;
+
+    const std::filesystem::path manifestDir = std::filesystem::path(manifestFilename).parent_path();
+
+    std::string line;
+    UINT partIndex = 0;
+    while(std::getline(manifest, line))
+    {
+        if(line.empty() || line[0] == '#')
+            continue;
+
+        std::istringstream stream(line);
+        std::string file;
+        if(!(stream >> file))
+            continue;
+
+        TxtModelPart part;
+        if(!(stream >> part.DiffuseAlbedo.x >> part.DiffuseAlbedo.y
+                    >> part.DiffuseAlbedo.z >> part.Roughness))
+            continue;
+        part.DiffuseAlbedo.w = 1.0f;
+
+        const std::string path = (manifestDir / file).string();
+        const std::string geoName = geoNamePrefix + std::to_string(partIndex);
+        part.Geometry = BuildSkinnedTxtModelGeometry(device, uploadBatch, path, geoName, "model");
+        if(part.Geometry == nullptr)
+            continue;
+
+        parts.push_back(std::move(part));
+        ++partIndex;
+    }
+
+    return parts;
+}
+
 std::unique_ptr<MeshGeometry> d3dUtil::LoadSimpleModelGeometry(
     ID3D12Device* device, 
     DirectX::ResourceUploadBatch& uploadBatch,

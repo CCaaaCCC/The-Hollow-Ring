@@ -135,6 +135,131 @@ void SkinnedData::Set(std::vector<int>& boneHierarchy,
 	mBoneOffsets   = boneOffsets;
 	mAnimations    = animations;
 }
+
+bool SkinnedData::HasClip(const std::string& clipName)const
+{
+	return mAnimations.find(clipName) != mAnimations.end();
+}
+
+float SkinnedData::GetClipDuration(const std::string& clipName)const
+{
+	auto clip = mAnimations.find(clipName);
+	if(clip == mAnimations.end())
+		return 0.0f;
+	return clip->second.GetClipEndTime();
+}
+
+void SkinnedData::GetFinalTransforms(const std::vector<AnimationSample>& samples,
+                                     std::vector<XMFLOAT4X4>& finalTransforms)const
+{
+	const UINT numBones = (UINT)mBoneOffsets.size();
+	finalTransforms.resize(numBones);
+	if(numBones == 0)
+		return;
+
+	struct ValidSample
+	{
+		const AnimationSample* Sample;
+		float Weight;
+	};
+
+	std::vector<ValidSample> valid;
+	float totalWeight = 0.0f;
+	for(const AnimationSample& sample : samples)
+	{
+		if(sample.Weight <= 0.0f)
+			continue;
+		if(mAnimations.find(sample.Clip) == mAnimations.end())
+			continue;
+		valid.push_back({ &sample, sample.Weight });
+		totalWeight += sample.Weight;
+	}
+
+	if(valid.empty())
+	{
+		// Missing clips must not leave the player in a T-pose; fall back to the
+		// first available clip (the loader orders Idle first).
+		if(!mAnimations.empty())
+		{
+			AnimationSample fallback;
+			fallback.Clip = HasClip("Idle") ? "Idle" : mAnimations.begin()->first;
+			fallback.Time = 0.0f;
+			fallback.Weight = 1.0f;
+			std::vector<AnimationSample> one = { fallback };
+			GetFinalTransforms(one, finalTransforms);
+		}
+		return;
+	}
+
+	std::vector<XMFLOAT4X4> toParentTransforms(numBones);
+	for(UINT i = 0; i < numBones; ++i)
+	{
+		XMVECTOR accumS = XMVectorZero();
+		XMVECTOR accumP = XMVectorZero();
+		XMVECTOR accumQ = XMVectorZero();
+		XMVECTOR refQ = XMVectorZero();
+		bool hasRef = false;
+
+		for(const ValidSample& entry : valid)
+		{
+			const AnimationClip& clip = mAnimations.find(entry.Sample->Clip)->second;
+			XMFLOAT4X4 local;
+			clip.BoneAnimations[i].Interpolate(entry.Sample->Time, local);
+
+			XMVECTOR S, Q, P;
+			XMMatrixDecompose(&S, &Q, &P, XMLoadFloat4x4(&local));
+
+			const float w = entry.Weight / totalWeight;
+			accumS = XMVectorAdd(accumS, XMVectorScale(S, w));
+			accumP = XMVectorAdd(accumP, XMVectorScale(P, w));
+
+			if(!hasRef)
+			{
+				refQ = Q;
+				accumQ = XMVectorScale(Q, w);
+				hasRef = true;
+			}
+			else
+			{
+				// Every quaternion must be in the same hemisphere before the
+				// weighted sum, otherwise the blend can take the long way round.
+				if(XMVectorGetX(XMVector4Dot(refQ, Q)) < 0.0f)
+					Q = XMVectorNegate(Q);
+				accumQ = XMVectorAdd(accumQ, XMVectorScale(Q, w));
+			}
+		}
+
+		accumQ = XMQuaternionNormalize(accumQ);
+		XMVECTOR origin = XMVectorSet(0.0f, 0.0f, 0.0f, 1.0f);
+		XMStoreFloat4x4(&toParentTransforms[i],
+		                XMMatrixAffineTransformation(accumS, origin, accumQ, accumP));
+	}
+
+	std::vector<XMFLOAT4X4> toRootTransforms(numBones);
+	toRootTransforms[0] = toParentTransforms[0];
+	for(UINT i = 1; i < numBones; ++i)
+	{
+		int parentIndex = mBoneHierarchy[i];
+		if(parentIndex < 0 || parentIndex >= (int)i)
+		{
+			toRootTransforms[i] = toParentTransforms[i];
+			continue;
+		}
+
+		XMMATRIX toParent = XMLoadFloat4x4(&toParentTransforms[i]);
+		XMMATRIX parentToRoot = XMLoadFloat4x4(&toRootTransforms[parentIndex]);
+		XMMATRIX toRoot = XMMatrixMultiply(toParent, parentToRoot);
+		XMStoreFloat4x4(&toRootTransforms[i], toRoot);
+	}
+
+	for(UINT i = 0; i < numBones; ++i)
+	{
+		XMMATRIX offset = XMLoadFloat4x4(&mBoneOffsets[i]);
+		XMMATRIX toRoot = XMLoadFloat4x4(&toRootTransforms[i]);
+		XMMATRIX finalTransform = XMMatrixMultiply(offset, toRoot);
+		XMStoreFloat4x4(&finalTransforms[i], XMMatrixTranspose(finalTransform));
+	}
+}
  
 void SkinnedData::GetFinalTransforms(const std::string& clipName, float timePos,  std::vector<XMFLOAT4X4>& finalTransforms)const
 {

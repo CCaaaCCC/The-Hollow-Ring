@@ -50,6 +50,17 @@ struct AnimationClip
     std::vector<BoneAnimation> BoneAnimations; 	
 };
 
+///<summary>
+/// One animation clip sampled at a time, with a weight used to blend multiple
+/// clips together (locomotion + one-shot actions).
+///</summary>
+struct AnimationSample
+{
+    std::string Clip;
+    float Time = 0.0f;
+    float Weight = 1.0f;
+};
+
 class SkinnedData
 {
 public:
@@ -58,6 +69,9 @@ public:
 
 	float GetClipStartTime(const std::string& clipName)const;
 	float GetClipEndTime(const std::string& clipName)const;
+
+	bool HasClip(const std::string& clipName)const;
+	float GetClipDuration(const std::string& clipName)const;
 
 	void Set(
 		std::vector<int>& boneHierarchy, 
@@ -69,6 +83,12 @@ public:
 	 // the same timePos.
     void GetFinalTransforms(const std::string& clipName, float timePos, 
 		 std::vector<DirectX::XMFLOAT4X4>& finalTransforms)const;
+
+    // Blends any number of clips (in bone-local space) before walking the
+    // hierarchy, which avoids the shrinking artifacts of blending final
+    // skinning matrices directly.
+    void GetFinalTransforms(const std::vector<AnimationSample>& samples,
+                            std::vector<DirectX::XMFLOAT4X4>& finalTransforms)const;
 
 private:
     // Gives parentIndex of ith bone.
