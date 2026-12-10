@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
+#include <sstream>
+#include <string>
 
 #define NOMINMAX
 #include <windows.h>
@@ -25,6 +28,13 @@ namespace
     constexpr float TwoPi = 6.28318530717958647692f;
     constexpr float PlayerSwingDuration = 0.4f;
 
+    // The only non-deterministic seed source: a fresh run gets a fresh seed.
+    uint32_t GenerateRunSeed()
+    {
+        std::random_device rd;
+        return ((uint32_t)rd() << 16) ^ (uint32_t)rd() ^ (uint32_t)GetTickCount();
+    }
+
     float Clampf(float value, float low, float high)
     {
         return value < low ? low : (value > high ? high : value);
@@ -34,6 +44,50 @@ namespace
     {
         value = Clampf(value, 0.0f, 1.0f);
         return value * value * (3.0f - 2.0f * value);
+    }
+
+    // The Blender converter merges colour groups in an unspecified order, so
+    // glowing parts are detected by look (bright, low roughness), not index.
+    bool IsGlowPart(const TxtModelPart& part)
+    {
+        // Saturated, very low roughness groups are the authored glow bits
+        // (warden runes, lich eye/orb runes, boss core). Luminance alone would
+        // miss the crimson boss core and wrongly light up the brass crown.
+        const float maxChannel = std::max({ part.DiffuseAlbedo.x,
+                                            part.DiffuseAlbedo.y,
+                                            part.DiffuseAlbedo.z });
+        const float minChannel = std::min({ part.DiffuseAlbedo.x,
+                                            part.DiffuseAlbedo.y,
+                                            part.DiffuseAlbedo.z });
+        const float saturation = maxChannel > 0.0f
+            ? (maxChannel - minChannel) / maxChannel
+            : 0.0f;
+        return part.Roughness <= 0.32f && maxChannel >= 0.55f &&
+               saturation >= 0.50f;
+    }
+
+    int DetailSurfaceForPart(const TxtModelPart& part, const std::string& setName)
+    {
+        const float lum = 0.2126f * part.DiffuseAlbedo.x +
+                          0.7152f * part.DiffuseAlbedo.y +
+                          0.0722f * part.DiffuseAlbedo.z;
+
+        if (setName == "warden")
+            return part.Roughness >= 0.85f ? 16 : 14; // cloth / metal
+
+        if (setName == "lich")
+        {
+            if (part.Roughness >= 0.85f)
+                return lum >= 0.12f ? 13 : 16; // staff wood / robe cloth
+            return lum >= 0.45f ? 15 : 13;     // bone face / staff
+        }
+
+        // Boss: bone body, cloth rags, brass crown.
+        if (part.Roughness >= 0.90f && lum < 0.12f)
+            return 16; // cloth
+        if (part.Roughness < 0.45f && lum >= 0.45f)
+            return 14; // crown
+        return 15;     // bone / boneDark
     }
 
     // ImGui's Win32 backend reports a DPI-virtualized client rect while the
@@ -95,6 +149,19 @@ namespace
         return "Unknown";
     }
 
+    const char* WardenPhaseName(SurvivalGame::WardenPhase phase)
+    {
+        switch (phase)
+        {
+        case SurvivalGame::WardenPhase::Spawning: return "Spawning";
+        case SurvivalGame::WardenPhase::Stalk: return "Stalk";
+        case SurvivalGame::WardenPhase::Windup: return "Windup";
+        case SurvivalGame::WardenPhase::Charge: return "Charge";
+        case SurvivalGame::WardenPhase::Recover: return "Recover";
+        }
+        return "Unknown";
+    }
+
     const char* PresetBlurb(SurvivalGame::DifficultyPreset preset)
     {
         switch (preset)
@@ -109,12 +176,324 @@ namespace
     }
 }
 
+namespace
+{
+    std::string CmdValue(const std::string& cmdLine, const char* key,
+                         const std::string& fallback)
+    {
+        const std::string token(key);
+        size_t pos = cmdLine.find(token);
+        if (pos == std::string::npos)
+            return fallback;
+
+        pos += token.size();
+        while (pos < cmdLine.size() && (cmdLine[pos] == '=' || cmdLine[pos] == ' '))
+            ++pos;
+
+        size_t end = pos;
+        while (end < cmdLine.size() && cmdLine[end] != ' ')
+            ++end;
+        return cmdLine.substr(pos, end - pos);
+    }
+
+    // Targeted parry assertion: a frontal shot must be reflected without
+    // damage, while a flank shot must still connect.
+    bool RunBlockParryTest()
+    {
+        SurvivalGame game;
+        game.SetStaticColliders({});
+        game.SetPylonSpots({});
+        game.SetDifficultyPreset(SurvivalGame::DifficultyPreset::Relaxed);
+        game.SetSeed(424242u);
+        game.ResetRun();
+        game.StartRun();
+
+        constexpr float dt = SurvivalGame::FixedDt;
+
+        game.SpawnTestFireball(0.0f, 3.0f, 0.0f, -12.0f, -1);
+        bool reflected = false;
+        for (int i = 0; i < 240; ++i)
+        {
+            game.Advance(dt, 0.0f, 0.0f, false, false, false, true, false, 0.0f, 1.0f);
+            const SurvivalGame::Fireball& fireball = game.GetFireball(0);
+            if (!fireball.Active)
+                break;
+            if (fireball.Reflected)
+            {
+                reflected = true;
+                break;
+            }
+        }
+        const bool tookNoDamage = game.GetHealth() == SurvivalGame::MaxHealth;
+
+        // Wait out the guard cooldown before the flank test.
+        for (int i = 0; i < 200; ++i)
+            game.Advance(dt, 0.0f, 0.0f, false, false, false, true, false, 0.0f, 1.0f);
+
+        const int healthBefore = game.GetHealth();
+        game.SpawnTestFireball(3.0f, 0.0f, -12.0f, 0.0f, -1);
+        for (int i = 0; i < 240; ++i)
+            game.Advance(dt, 0.0f, 0.0f, false, false, false, true, false, 0.0f, 1.0f);
+        const bool sideHit = game.GetHealth() < healthBefore;
+
+        return reflected && tookNoDamage && sideHit;
+    }
+
+    // M5 regression: the warden must telegraph and connect a charge, and the
+    // lich must drop a curse and lob ghost fire. Both are placed explicitly so
+    // the check does not depend on how fast the bot finishes the run.
+    bool RunEliteTest()
+    {
+        constexpr float dt = SurvivalGame::FixedDt;
+
+        bool wardenOk = false;
+        {
+            SurvivalGame game;
+            game.SetStaticColliders({});
+            game.SetPylonSpots({});
+            game.SetDifficultyPreset(SurvivalGame::DifficultyPreset::Relaxed);
+            game.SetSeed(5150u);
+            game.ResetRun();
+            game.StartRun();
+            game.SpawnTestWarden(0.0f, 5.0f);
+
+            bool windup = false;
+            bool charge = false;
+            int playerHits = 0;
+            for (int i = 0; i < 360; ++i)
+            {
+                game.Advance(dt, 0.0f, 0.0f, false, false, false,
+                             false, false, 0.0f, 1.0f);
+                for (int e = 0; e < game.GetEventCount(); ++e)
+                {
+                    const SurvivalGame::Event& event = game.GetEvents()[e];
+                    if (event.Type == SurvivalGame::EventType::WardenWindup)
+                        windup = true;
+                    else if (event.Type == SurvivalGame::EventType::WardenCharge)
+                        charge = true;
+                    else if (event.Type == SurvivalGame::EventType::PlayerHit)
+                        ++playerHits;
+                }
+            }
+            wardenOk = windup && charge && playerHits >= 1;
+        }
+
+        bool lichOk = false;
+        {
+            SurvivalGame game;
+            game.SetStaticColliders({});
+            game.SetPylonSpots({});
+            game.SetDifficultyPreset(SurvivalGame::DifficultyPreset::Relaxed);
+            game.SetSeed(6161u);
+            game.ResetRun();
+            game.StartRun();
+            game.SpawnTestLich(0.0f, 15.0f);
+
+            bool hex = false;
+            bool bolt = false;
+            for (int i = 0; i < 720; ++i) // 6 s
+            {
+                game.Advance(dt, 0.0f, 0.0f, false, false, false,
+                             false, false, 0.0f, 1.0f);
+                for (int e = 0; e < game.GetEventCount(); ++e)
+                {
+                    const SurvivalGame::Event& event = game.GetEvents()[e];
+                    if (event.Type == SurvivalGame::EventType::HexSpawned)
+                        hex = true;
+                    else if (event.Type == SurvivalGame::EventType::LichBoltFired)
+                        bolt = true;
+                }
+            }
+            lichOk = hex && bolt;
+        }
+
+        return wardenOk && lichOk;
+    }
+
+    // M6/M7 regression: a broken pylon freezes the sim into the shop, and the
+    // final pylon starts the boss whose health phases end in victory.
+    int RunShopBossTest()
+    {
+        constexpr float dt = SurvivalGame::FixedDt;
+
+        bool shopOk = false;
+        {
+            SurvivalGame game;
+            game.SetStaticColliders({});
+            game.SetPylonSpots({ { 0.0f, 3.0f }, { 40.0f, 40.0f } });
+            game.SetDifficultyPreset(SurvivalGame::DifficultyPreset::Relaxed);
+            game.SetSeed(7171u);
+            game.ResetRun();
+            game.StartRun();
+
+            for (int i = 0; i < 600; ++i)
+            {
+                game.Advance(dt, 0.0f, 0.0f, false, true, false,
+                             false, false, 0.0f, 1.0f);
+                if (game.GetPhase() == SurvivalGame::GamePhase::Choosing)
+                    break;
+            }
+
+            const bool opened =
+                game.GetPhase() == SurvivalGame::GamePhase::Choosing;
+            const float frozenTime = game.GetSurvivalTime();
+            for (int i = 0; i < 120; ++i)
+            {
+                game.Advance(dt, 0.0f, 0.0f, false, false, false,
+                             false, false, 0.0f, 1.0f);
+            }
+            const bool frozen = game.GetSurvivalTime() == frozenTime;
+            game.ContinueShopping();
+            const bool resumed =
+                game.GetPhase() == SurvivalGame::GamePhase::Purify;
+            shopOk = opened && frozen && resumed;
+        }
+
+        bool bossOk = false;
+        {
+            SurvivalGame game;
+            game.SetStaticColliders({});
+            game.SetPylonSpots({ { 0.0f, 3.0f } });
+            game.SetDifficultyPreset(SurvivalGame::DifficultyPreset::Relaxed);
+            game.SetSeed(8181u);
+            game.ResetRun();
+            game.StartRun();
+
+            for (int i = 0; i < 900; ++i)
+            {
+                game.Advance(dt, 0.0f, 0.0f, false, true, false,
+                             false, false, 0.0f, 1.0f);
+                if (game.GetPhase() == SurvivalGame::GamePhase::Choosing)
+                    game.ContinueShopping();
+                if (game.GetPhase() == SurvivalGame::GamePhase::BossFight &&
+                    game.IsBossActive())
+                {
+                    break;
+                }
+                if (game.GetState() != SurvivalGame::RunState::Playing)
+                    break;
+            }
+
+            const bool fighting =
+                game.GetPhase() == SurvivalGame::GamePhase::BossFight &&
+                game.IsBossActive();
+            if (fighting)
+            {
+                // Let the boss finish its 0.9 s rise before testing phases.
+                for (int i = 0; i < 130; ++i)
+                {
+                    game.Advance(dt, 0.0f, 0.0f, false, false, false,
+                                 false, false, 0.0f, 1.0f);
+                }
+
+                game.DamageTestBoss(11);
+                game.Advance(dt, 0.0f, 0.0f, false, false, false,
+                             false, false, 0.0f, 1.0f);
+                const bool phase2 = game.GetBoss().Phase == 2;
+
+                game.DamageTestBoss(11);
+                game.Advance(dt, 0.0f, 0.0f, false, false, false,
+                             false, false, 0.0f, 1.0f);
+                const bool phase3 = game.GetBoss().Phase == 3;
+
+                game.DamageTestBoss(20);
+                const bool victory =
+                    game.GetState() == SurvivalGame::RunState::Victory &&
+                    game.GetPhase() == SurvivalGame::GamePhase::Done;
+                bossOk = phase2 && phase3 && victory;
+            }
+        }
+
+        return (shopOk ? 0 : 1) | (bossOk ? 0 : 2);
+    }
+
+    int RunSelfTest(const std::string& cmdLine)
+    {
+        const uint32_t seed = (uint32_t)std::strtoul(
+            CmdValue(cmdLine, "--seed", "20261209").c_str(), nullptr, 10);
+        const float seconds = (float)std::atof(
+            CmdValue(cmdLine, "--seconds", "180").c_str());
+        const int preset = std::atoi(CmdValue(cmdLine, "--preset", "1").c_str());
+
+        std::vector<SurvivalGame::PylonSpot> spots;
+        for (int i = 0; i < SurvivalGame::MaxPylons; ++i)
+        {
+            const float angle = TwoPi * (float)i / (float)SurvivalGame::MaxPylons + 0.37f;
+            spots.push_back({ std::cos(angle) * 44.0f, std::sin(angle) * 44.0f });
+        }
+
+        auto runOnce = [&]()
+        {
+            SurvivalGame game;
+            game.SetStaticColliders({});
+            game.SetPylonSpots(spots);
+            return game.RunHeadless(seconds, SurvivalGame::FixedDt, seed, preset, true);
+        };
+
+        const SurvivalGame::SimStats a = runOnce();
+        const SurvivalGame::SimStats b = runOnce();
+        const bool deterministic = a.StateHash == b.StateHash;
+        const bool blockParry = RunBlockParryTest();
+        const bool elite = RunEliteTest();
+        const int shopBoss = RunShopBossTest();
+
+        std::ostringstream out;
+        out << "SELFTEST seed=" << seed
+            << " preset=" << preset
+            << " seconds=" << seconds << "\n";
+        out << "  kills=" << a.Kills
+            << " pylons=" << a.PylonsDestroyed
+            << " hits=" << a.Hits
+            << " bolts=" << a.BoltsFired
+            << " melee=" << a.MeleeSwings
+            << " guardReq=" << a.GuardRequests
+            << " guards=" << a.Guards
+            << " blocks=" << a.Blocks
+            << " reflects=" << a.Reflects
+            << " ultimates=" << a.Ultimates
+            << " wardens=" << a.WardensKilled
+            << " liches=" << a.LichesKilled
+            << " shards=" << a.Shards
+            << " upgrades=" << a.Upgrades
+            << " boss=" << a.BossKills
+            << " score=" << a.Score
+            << " time=" << a.SurvivalTime
+            << " victory=" << (a.Victory ? 1 : 0) << "\n";
+        out << "  hashA=" << a.StateHash << " hashB=" << b.StateHash << "\n";
+        out << "  DETERMINISM " << (deterministic ? "PASS" : "FAIL") << "\n";
+        out << "  BLOCKTEST " << (blockParry ? "PASS" : "FAIL") << "\n";
+        out << "  M5TEST " << (elite ? "PASS" : "FAIL") << "\n";
+        out << "  M6M7TEST " << (shopBoss == 0 ? "PASS" : "FAIL")
+            << " shop=" << ((shopBoss & 1) ? "FAIL" : "PASS")
+            << " boss=" << ((shopBoss & 2) ? "FAIL" : "PASS") << "\n";
+
+        const std::string text = out.str();
+        std::ofstream fout("selftest_result.txt", std::ios::trunc);
+        if (fout)
+            fout << text;
+
+        OutputDebugStringA(text.c_str());
+        if (AttachConsole(ATTACH_PARENT_PROCESS))
+        {
+            fputs(text.c_str(), stdout);
+            fflush(stdout);
+            FreeConsole();
+        }
+
+        return (deterministic && blockParry && elite && shopBoss == 0) ? 0 : 2;
+    }
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE prevInstance,
     PSTR cmdLine, int showCmd)
 {
 #if defined(DEBUG) | defined(_DEBUG)
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
 #endif
+
+    const std::string commandLine = cmdLine != nullptr ? cmdLine : "";
+    if (commandLine.find("--selftest") != std::string::npos)
+        return RunSelfTest(commandLine);
 
     try
     {
@@ -141,6 +520,7 @@ LitShapesApp::LitShapesApp(HINSTANCE hInstance)
 
 LitShapesApp::~LitShapesApp()
 {
+    SaveSettings();
     if (md3dDevice != nullptr)
         FlushCommandQueue();
 }
@@ -205,10 +585,19 @@ bool LitShapesApp::Initialize()
     mZombieModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
         md3dDevice.Get(), *mUploadBatch.get(), "Models/zombie/manifest.txt", "zombieGeo");
 
+    mWardenModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
+        md3dDevice.Get(), *mUploadBatch.get(), "Models/warden/manifest.txt", "wardenGeo");
+    mLichModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
+        md3dDevice.Get(), *mUploadBatch.get(), "Models/lich/manifest.txt", "lichGeo");
+    mBossModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
+        md3dDevice.Get(), *mUploadBatch.get(), "Models/boss/manifest.txt", "bossGeo");
+
     std::future<void> result = mUploadBatch->End(mCommandQueue.Get());
 
     BuildRootSignature();
     BuildCbvSrvUavDescriptorHeap();
+    CreateOffscreenTargets();
+    CreateShadowMap();
     BuildShadersAndInputLayout();
     BuildMaterials();
     BuildArena();
@@ -216,12 +605,16 @@ bool LitShapesApp::Initialize()
     BuildSkyDome();
     BuildPlayerAvatar();
     BuildZombies();
+    BuildWardens();
+    BuildLiches();
+    BuildBoss();
     BuildPylons();
     BuildEffectRenderPool();
     BuildFrameResources();
     BuildPSOs();
 
     LoadBestScore();
+    LoadSettings();
     mAudio.Initialize();
 
     result.wait();
@@ -229,6 +622,8 @@ bool LitShapesApp::Initialize()
     mGame.SetStaticColliders(mStaticColliders);
     mGame.SetPylonSpots(mPylonSpots);
     mGame.SetDifficultyPreset(mSelectedPreset);
+    mCurrentSeed = GenerateRunSeed();
+    mGame.SetSeed(mCurrentSeed);
     mGame.ResetRun();
     SyncGameToRenderItems(0.0f);
     UpdateFollowCamera(0.0f);
@@ -238,8 +633,11 @@ bool LitShapesApp::Initialize()
 
 void LitShapesApp::CreateRtvAndDsvDescriptorHeaps()
 {
-    mRtvHeap.Init(md3dDevice.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, SwapChainBufferCount);
-    mDsvHeap.Init(md3dDevice.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, SwapChainBufferCount);
+    // Swap-chain buffers, the HDR scene target and the bloom mip chain.
+    mRtvHeap.Init(md3dDevice.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV,
+                  SwapChainBufferCount + 1 + BloomLevels);
+    // Depth buffer plus the shadow map (M3).
+    mDsvHeap.Init(md3dDevice.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2);
 }
 
 void LitShapesApp::OnResize()
@@ -250,6 +648,127 @@ void LitShapesApp::OnResize()
         XMConvertToRadians(55.0f), AspectRatio(), 0.1f, 300.0f);
     XMStoreFloat4x4(&mProj, P);
     mCameraSnap = true;
+
+    if (CbvSrvUavHeap::Get().IsInitialized())
+        CreateOffscreenTargets();
+}
+
+void LitShapesApp::CreateOffscreenTargets()
+{
+    CbvSrvUavHeap& heap = CbvSrvUavHeap::Get();
+
+    for (int i = 0; i < BloomLevels; ++i)
+    {
+        if (mBloomSrvs[i] != 0)
+        {
+            heap.ReleaseIndex(mBloomSrvs[i]);
+            mBloomSrvs[i] = 0;
+        }
+        mBloomTargets[i].Resource.Reset();
+    }
+
+    if (mSceneColorSrv != 0)
+    {
+        heap.ReleaseIndex(mSceneColorSrv);
+        mSceneColorSrv = 0;
+    }
+    mSceneColor.Reset();
+    mOffscreenReady = false;
+
+    D3D12_CLEAR_VALUE clearValue = {};
+    clearValue.Format = SceneColorFormat;
+    clearValue.Color[0] = 0.05f;
+    clearValue.Color[1] = 0.06f;
+    clearValue.Color[2] = 0.08f;
+    clearValue.Color[3] = 1.0f;
+
+    auto createTarget = [&](UINT width, UINT height, DXGI_FORMAT format,
+                            UINT rtvIndex, uint32_t& srvIndex,
+                            ComPtr<ID3D12Resource>& resource)
+    {
+        D3D12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Tex2D(
+            format, width, height, 1, 1, 1, 0,
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        ThrowIfFailed(md3dDevice->CreateCommittedResource(
+            &CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT),
+            D3D12_HEAP_FLAG_NONE,
+            &desc,
+            D3D12_RESOURCE_STATE_COMMON,
+            &clearValue,
+            IID_PPV_ARGS(&resource)));
+
+        srvIndex = heap.NextFreeIndex();
+        CreateSrv2d(md3dDevice.Get(), resource.Get(), format, 1, heap.CpuHandle(srvIndex));
+        CreateRtv2d(md3dDevice.Get(), resource.Get(), format, 0, mRtvHeap.CpuHandle(rtvIndex));
+    };
+
+    createTarget((UINT)mClientWidth, (UINT)mClientHeight, SceneColorFormat,
+                 SwapChainBufferCount, mSceneColorSrv, mSceneColor);
+
+    UINT bloomWidth = (UINT)std::max(1, mClientWidth / 2);
+    UINT bloomHeight = (UINT)std::max(1, mClientHeight / 2);
+    for (int i = 0; i < BloomLevels; ++i)
+    {
+        BloomTarget& target = mBloomTargets[i];
+        target.Width = bloomWidth;
+        target.Height = bloomHeight;
+        createTarget(bloomWidth, bloomHeight, SceneColorFormat,
+                     SwapChainBufferCount + 1 + (UINT)i, mBloomSrvs[i], target.Resource);
+        bloomWidth = (UINT)std::max(1, (int)bloomWidth / 2);
+        bloomHeight = (UINT)std::max(1, (int)bloomHeight / 2);
+    }
+
+    mOffscreenReady = true;
+}
+
+void LitShapesApp::TransitionResource(ID3D12Resource* resource,
+                                      D3D12_RESOURCE_STATES before,
+                                      D3D12_RESOURCE_STATES after)
+{
+    if (resource == nullptr || before == after)
+        return;
+    mCommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+        resource, before, after));
+}
+
+void LitShapesApp::CreateShadowMap()
+{
+    CbvSrvUavHeap& heap = CbvSrvUavHeap::Get();
+
+    if (mShadowMapSrv != 0)
+    {
+        heap.ReleaseIndex(mShadowMapSrv);
+        mShadowMapSrv = 0;
+    }
+    mShadowMap.Reset();
+
+    D3D12_RESOURCE_DESC desc = CD3DX12_RESOURCE_DESC::Tex2D(
+        DXGI_FORMAT_R32_TYPELESS, ShadowMapSize, ShadowMapSize, 1, 1, 1, 0,
+        D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+
+    D3D12_CLEAR_VALUE clearValue = {};
+    clearValue.Format = DXGI_FORMAT_D32_FLOAT;
+    clearValue.DepthStencil.Depth = 1.0f;
+    clearValue.DepthStencil.Stencil = 0;
+
+    ThrowIfFailed(md3dDevice->CreateCommittedResource(
+        &CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT),
+        D3D12_HEAP_FLAG_NONE,
+        &desc,
+        D3D12_RESOURCE_STATE_COMMON,
+        &clearValue,
+        IID_PPV_ARGS(&mShadowMap)));
+
+    D3D12_DEPTH_STENCIL_VIEW_DESC dsvDesc = {};
+    dsvDesc.Format = DXGI_FORMAT_D32_FLOAT;
+    dsvDesc.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    dsvDesc.Texture2D.MipSlice = 0;
+    md3dDevice->CreateDepthStencilView(
+        mShadowMap.Get(), &dsvDesc, mDsvHeap.CpuHandle(1));
+
+    mShadowMapSrv = heap.NextFreeIndex();
+    CreateSrv2d(md3dDevice.Get(), mShadowMap.Get(), DXGI_FORMAT_R32_FLOAT, 1,
+                heap.CpuHandle(mShadowMapSrv));
 }
 
 void LitShapesApp::Update(const GameTimer& gt)
@@ -275,14 +794,30 @@ void LitShapesApp::Update(const GameTimer& gt)
     mMeleeWasDown = meleeDown;
     mBoltWasDown = boltDown;
 
+    const bool blockHeld = d3dUtil::IsKeyDown('Q') ||
+                           d3dUtil::IsKeyDown(VK_MBUTTON);
+    const bool ultimateDown = d3dUtil::IsKeyDown('E');
+    const bool ultimateRequested = ultimateDown && !mUltimateWasDown;
+    mUltimateWasDown = ultimateDown;
+
     const float aimX = std::sin(mCameraYaw);
     const float aimZ = std::cos(mCameraYaw);
 
     if (mGame.GetState() == SurvivalGame::RunState::Playing)
     {
-        mGame.Update(dt, inputX, inputZ, dashRequested,
-                     meleeRequested, boltRequested, aimX, aimZ);
+        mGame.Advance(dt, inputX, inputZ, dashRequested,
+                      meleeRequested, boltRequested, blockHeld,
+                      ultimateRequested, aimX, aimZ);
         ProcessGameEvents();
+    }
+
+    // The pylon shop needs the cursor; gameplay recaptures it on continue.
+    if (mGame.GetState() == SurvivalGame::RunState::Playing)
+    {
+        const bool shopping =
+            mGame.GetPhase() == SurvivalGame::GamePhase::Choosing;
+        if (shopping == mLookEnabled)
+            SetMouseLookEnabled(!shopping);
     }
 
     if (mGame.GetState() != SurvivalGame::RunState::Paused)
@@ -292,6 +827,7 @@ void LitShapesApp::Update(const GameTimer& gt)
         mShakeTime = std::max(0.0f, mShakeTime - dt);
         mFovKick *= std::exp(-8.0f * dt);
         mSwingTimer = std::max(0.0f, mSwingTimer - dt);
+        mNovaTimer = std::max(0.0f, mNovaTimer - dt);
         for (float& flash : mPylonFlash)
             flash = std::max(0.0f, flash - dt);
     }
@@ -319,6 +855,7 @@ void LitShapesApp::Update(const GameTimer& gt)
 void LitShapesApp::Draw(const GameTimer& gt)
 {
     CbvSrvUavHeap& cbvSrvUavHeap = CbvSrvUavHeap::Get();
+    SamplerHeap& samplerHeap = SamplerHeap::Get();
 
     UpdateImgui(gt);
 
@@ -327,7 +864,10 @@ void LitShapesApp::Draw(const GameTimer& gt)
     ThrowIfFailed(cmdListAlloc->Reset());
     ThrowIfFailed(mCommandList->Reset(cmdListAlloc.Get(), mPSOs["opaque"].Get()));
 
-    ID3D12DescriptorHeap* descriptorHeaps[] = { cbvSrvUavHeap.GetD3dHeap() };
+    // Shadow sampling and post-processing read bindless textures through the
+    // sampler heap, so both descriptor heaps must be bound.
+    ID3D12DescriptorHeap* descriptorHeaps[] = {
+        cbvSrvUavHeap.GetD3dHeap(), samplerHeap.GetD3dHeap() };
     mCommandList->SetDescriptorHeaps(_countof(descriptorHeaps), descriptorHeaps);
     mCommandList->SetGraphicsRootSignature(mRootSignature.Get());
 
@@ -339,19 +879,37 @@ void LitShapesApp::Draw(const GameTimer& gt)
     mCommandList->SetGraphicsRootShaderResourceView(
         GFX_ROOT_ARG_INSTANCEDATA_SRV, instanceBuffer->GetGPUVirtualAddress());
 
+    // Depth-only scene pass first; it leaves the shadow map as an SRV.
+    DrawShadowPass();
+
     mCommandList->RSSetViewports(1, &mScreenViewport);
     mCommandList->RSSetScissorRects(1, &mScissorRect);
 
-    mCommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
-        CurrentBackBuffer(),
-        D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET));
-
     const float clearColor[] = { mClearColor.x, mClearColor.y, mClearColor.z, 1.0f };
-    mCommandList->ClearRenderTargetView(CurrentBackBufferView(), clearColor, 0, nullptr);
-    mCommandList->ClearDepthStencilView(DepthStencilView(),
-        D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+    const bool useOffscreen = mOffscreenReady && mSceneColor != nullptr;
 
-    mCommandList->OMSetRenderTargets(1, &CurrentBackBufferView(), true, &DepthStencilView());
+    if (useOffscreen)
+    {
+        TransitionResource(mSceneColor.Get(),
+                           D3D12_RESOURCE_STATE_COMMON,
+                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+        mCommandList->ClearRenderTargetView(
+            mRtvHeap.CpuHandle(SwapChainBufferCount), clearColor, 0, nullptr);
+        mCommandList->ClearDepthStencilView(DepthStencilView(),
+            D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+        mCommandList->OMSetRenderTargets(
+            1, &mRtvHeap.CpuHandle(SwapChainBufferCount), true, &DepthStencilView());
+    }
+    else
+    {
+        TransitionResource(CurrentBackBuffer(),
+                           D3D12_RESOURCE_STATE_PRESENT,
+                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+        mCommandList->ClearRenderTargetView(CurrentBackBufferView(), clearColor, 0, nullptr);
+        mCommandList->ClearDepthStencilView(DepthStencilView(),
+            D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, 1.0f, 0, 0, nullptr);
+        mCommandList->OMSetRenderTargets(1, &CurrentBackBufferView(), true, &DepthStencilView());
+    }
 
     auto passCB = mCurrFrameResource->PassCB->Resource();
     mCommandList->SetGraphicsRootConstantBufferView(
@@ -380,11 +938,47 @@ void LitShapesApp::Draw(const GameTimer& gt)
     mCommandList->SetPipelineState(mPSOs["fx_additive"].Get());
     DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::FxAdditive]);
 
-    ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), mCommandList.Get());
+    if (useOffscreen)
+    {
+        TransitionResource(mSceneColor.Get(),
+                           D3D12_RESOURCE_STATE_RENDER_TARGET,
+                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        DrawPostProcessing();
 
-    mCommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
-        CurrentBackBuffer(),
-        D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT));
+        ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), mCommandList.Get());
+
+        mCommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+            CurrentBackBuffer(),
+            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT));
+
+        TransitionResource(mSceneColor.Get(),
+                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                           D3D12_RESOURCE_STATE_COMMON);
+        if (mBloomEnabled)
+        {
+            for (int i = 0; i < BloomLevels; ++i)
+            {
+                TransitionResource(mBloomTargets[i].Resource.Get(),
+                                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                   D3D12_RESOURCE_STATE_COMMON);
+            }
+        }
+    }
+    else
+    {
+        ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), mCommandList.Get());
+
+        mCommandList->ResourceBarrier(1, &CD3DX12_RESOURCE_BARRIER::Transition(
+            CurrentBackBuffer(),
+            D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT));
+    }
+
+    if (mShadowsEnabled && mShadowMap != nullptr && mShadowMapSrv != 0)
+    {
+        TransitionResource(mShadowMap.Get(),
+                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                           D3D12_RESOURCE_STATE_COMMON);
+    }
 
     ThrowIfFailed(mCommandList->Close());
 
@@ -399,6 +993,165 @@ void LitShapesApp::Draw(const GameTimer& gt)
 
     mCurrFrameResource->Fence = ++mCurrentFence;
     mCommandQueue->Signal(mFence.Get(), mCurrentFence);
+}
+
+void LitShapesApp::DrawShadowPass()
+{
+    if (!mShadowsEnabled || mShadowMap == nullptr || mShadowMapSrv == 0)
+        return;
+
+    TransitionResource(mShadowMap.Get(),
+                       D3D12_RESOURCE_STATE_COMMON,
+                       D3D12_RESOURCE_STATE_DEPTH_WRITE);
+
+    D3D12_VIEWPORT viewport = {
+        0.0f, 0.0f, (float)ShadowMapSize, (float)ShadowMapSize, 0.0f, 1.0f };
+    D3D12_RECT scissor = { 0, 0, (LONG)ShadowMapSize, (LONG)ShadowMapSize };
+    mCommandList->RSSetViewports(1, &viewport);
+    mCommandList->RSSetScissorRects(1, &scissor);
+
+    CD3DX12_CPU_DESCRIPTOR_HANDLE shadowDsv = mDsvHeap.CpuHandle(1);
+    mCommandList->ClearDepthStencilView(
+        shadowDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+    mCommandList->OMSetRenderTargets(0, nullptr, false, &shadowDsv);
+
+    auto passCB = mCurrFrameResource->PassCB->Resource();
+    const UINT passStride = d3dUtil::CalcConstantBufferByteSize(sizeof(PerPassCB));
+    mCommandList->SetGraphicsRootConstantBufferView(
+        GFX_ROOT_ARG_PASS_CBV, passCB->GetGPUVirtualAddress() + passStride);
+
+    mCommandList->SetPipelineState(mPSOs["shadow_opaque"].Get());
+    DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque]);
+
+    if (mUseSkinnedPlayer)
+    {
+        mCommandList->SetPipelineState(mPSOs["shadow_skinned"].Get());
+        mCommandList->SetGraphicsRootConstantBufferView(
+            GFX_ROOT_ARG_BONES_CBV, mPlayerBonesCB.GpuAddress());
+        DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Skinned]);
+    }
+
+    // Semi-transparent skulls still cast (they are opaque in the depth pass).
+    mCommandList->SetPipelineState(mPSOs["shadow_instanced"].Get());
+    DrawSkullInstances(mCommandList.Get());
+
+    TransitionResource(mShadowMap.Get(),
+                       D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+}
+
+void LitShapesApp::DrawPostProcessing()
+{
+    auto bindPostCB = [&](uint32_t index0, uint32_t index1, const XMFLOAT4& params)
+    {
+        PerObjectCB constants = {};
+        constants.gWorld = MathHelper::Identity4x4();
+        constants.gTexTransform = MathHelper::Identity4x4();
+        constants.gMaterialIndex = 0;
+        constants.gMiscUint4 = XMUINT4(index0, index1, 0, 0);
+        constants.gMiscFloat4 = params;
+        auto handle = mLinearAllocator->AllocateConstant(constants);
+        mCommandList->SetGraphicsRootConstantBufferView(
+            GFX_ROOT_ARG_OBJECT_CBV, handle.GpuAddress());
+    };
+
+    auto drawFullscreen = [&]()
+    {
+        mCommandList->IASetVertexBuffers(0, 0, nullptr);
+        mCommandList->IASetIndexBuffer(nullptr);
+        mCommandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        mCommandList->DrawInstanced(3, 1, 0, 0);
+    };
+
+    if (mBloomEnabled)
+    {
+        for (int i = 0; i < BloomLevels; ++i)
+        {
+            BloomTarget& target = mBloomTargets[i];
+            TransitionResource(target.Resource.Get(),
+                               D3D12_RESOURCE_STATE_COMMON,
+                               D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+            D3D12_VIEWPORT viewport = {
+                0.0f, 0.0f, (float)target.Width, (float)target.Height, 0.0f, 1.0f };
+            D3D12_RECT scissor = { 0, 0, (LONG)target.Width, (LONG)target.Height };
+            mCommandList->RSSetViewports(1, &viewport);
+            mCommandList->RSSetScissorRects(1, &scissor);
+            mCommandList->OMSetRenderTargets(
+                1, &mRtvHeap.CpuHandle(SwapChainBufferCount + 1 + (UINT)i),
+                false, nullptr);
+
+            if (i == 0)
+            {
+                mCommandList->SetPipelineState(mPSOs["pp_prefilter"].Get());
+                bindPostCB(mSceneColorSrv, 0,
+                           XMFLOAT4(mBloomThreshold, 0.0f,
+                                    (float)mClientWidth > 0.0f ? 1.0f / (float)mClientWidth : 0.0f,
+                                    (float)mClientHeight > 0.0f ? 1.0f / (float)mClientHeight : 0.0f));
+            }
+            else
+            {
+                const BloomTarget& source = mBloomTargets[i - 1];
+                mCommandList->SetPipelineState(mPSOs["pp_downsample"].Get());
+                bindPostCB(mBloomSrvs[i - 1], 0,
+                           XMFLOAT4(1.0f / (float)source.Width, 1.0f / (float)source.Height,
+                                    0.0f, 0.0f));
+            }
+
+            drawFullscreen();
+
+            TransitionResource(target.Resource.Get(),
+                               D3D12_RESOURCE_STATE_RENDER_TARGET,
+                               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+
+        // Additively upsample the coarse mips back into the finer ones.
+        for (int i = BloomLevels - 1; i >= 1; --i)
+        {
+            BloomTarget& destination = mBloomTargets[i - 1];
+            const BloomTarget& source = mBloomTargets[i];
+
+            TransitionResource(destination.Resource.Get(),
+                               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                               D3D12_RESOURCE_STATE_RENDER_TARGET);
+
+            D3D12_VIEWPORT viewport = {
+                0.0f, 0.0f, (float)destination.Width, (float)destination.Height, 0.0f, 1.0f };
+            D3D12_RECT scissor = { 0, 0, (LONG)destination.Width, (LONG)destination.Height };
+            mCommandList->RSSetViewports(1, &viewport);
+            mCommandList->RSSetScissorRects(1, &scissor);
+            mCommandList->OMSetRenderTargets(
+                1, &mRtvHeap.CpuHandle(SwapChainBufferCount + (UINT)i),
+                false, nullptr);
+
+            mCommandList->SetPipelineState(mPSOs["pp_upsample"].Get());
+            bindPostCB(mBloomSrvs[i], 0,
+                       XMFLOAT4(1.0f / (float)source.Width, 1.0f / (float)source.Height,
+                                1.0f, 0.0f));
+            drawFullscreen();
+
+            TransitionResource(destination.Resource.Get(),
+                               D3D12_RESOURCE_STATE_RENDER_TARGET,
+                               D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+    }
+
+    // Composite to the swap-chain back buffer (tonemap + gamma).
+    mCommandList->RSSetViewports(1, &mScreenViewport);
+    mCommandList->RSSetScissorRects(1, &mScissorRect);
+    TransitionResource(CurrentBackBuffer(),
+                       D3D12_RESOURCE_STATE_PRESENT,
+                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+    mCommandList->OMSetRenderTargets(1, &CurrentBackBufferView(), false, nullptr);
+
+    const float nightLift = 1.0f + 0.25f * (1.0f - mDaylight);
+    const uint32_t bloomIndex = mBloomEnabled ? mBloomSrvs[0] : mSceneColorSrv;
+    mCommandList->SetPipelineState(mPSOs["pp_composite"].Get());
+    bindPostCB(mSceneColorSrv, bloomIndex,
+               XMFLOAT4(mBloomEnabled ? mBloomIntensity : 0.0f,
+                        mExposure * nightLift,
+                        (mDebugShadowMap && mShadowsEnabled) ? 1.0f : 0.0f, 0.0f));
+    drawFullscreen();
 }
 
 void LitShapesApp::OnKeyboardInput(float& inputX, float& inputZ)
@@ -440,7 +1193,7 @@ void LitShapesApp::OnKeyboardInput(float& inputX, float& inputZ)
 
 void LitShapesApp::UpdateFollowCamera(float dt)
 {
-    const SurvivalGame::Player& player = mGame.GetPlayer();
+    const SurvivalGame::Player player = mGame.GetPlayerRender();
 
     XMVECTOR target = XMVectorSet(player.X, 1.2f, player.Z, 1.0f);
     const float cosPitch = std::cos(mCameraPitch);
@@ -523,7 +1276,7 @@ void LitShapesApp::UpdatePerObjectCB(const GameTimer& gt)
         XMStoreFloat4x4(&constants.gTexTransform, XMMatrixTranspose(XMLoadFloat4x4(&ri->TexTransform)));
         constants.gMaterialIndex = (uint32_t)ri->Mat->MatIndex;
         constants.gCubeMapIndex = 0;
-        constants.gMiscUint4 = XMUINT4(ri->FxType, 0, 0, 0);
+        constants.gMiscUint4 = XMUINT4(ri->FxType, mProceduralMaterials ? 1u : 0u, 0, 0);
         constants.gMiscFloat4 = ri->FxParams;
 
         ri->MemHandleToObjectCB = mLinearAllocator->AllocateConstant(constants);
@@ -699,10 +1452,56 @@ void LitShapesApp::UpdateMainPassCB(const GameTimer& gt)
 
     mMainPassCB.gNormalMapsEnabled = 0;
     mMainPassCB.gReflectionsEnabled = 0;
-    mMainPassCB.gShadowsEnabled = 0;
     mMainPassCB.gSsaoEnabled = 0;
 
+    // The shadow map follows the player: an orthographic light frustum covers
+    // the nearby graveyard with ~4 cm per texel at 2048.
+    XMVECTOR shadowToLight = XMVector3Normalize(XMLoadFloat3(&mMainPassCB.gLights[0].Direction));
+    shadowToLight = XMVectorNegate(shadowToLight);
+    const SurvivalGame::Player shadowPlayer = mGame.GetPlayerRender();
+    XMVECTOR shadowCenter = XMVectorSet(shadowPlayer.X, 0.0f, shadowPlayer.Z, 1.0f);
+    XMVECTOR shadowUp = XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
+    if (std::fabs(XMVectorGetY(shadowToLight)) > 0.98f)
+        shadowUp = XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f);
+
+    constexpr float shadowExtent = 40.0f;
+    XMVECTOR shadowEye = XMVectorAdd(shadowCenter, XMVectorScale(shadowToLight, 70.0f));
+    XMMATRIX lightView = XMMatrixLookAtLH(shadowEye, shadowCenter, shadowUp);
+
+    // Snap the frustum centre to the texel grid to suppress edge shimmering.
+    const float texelWorld = (2.0f * shadowExtent) / (float)ShadowMapSize;
+    XMVECTOR centerLS = XMVector3TransformCoord(shadowCenter, lightView);
+    centerLS = XMVectorSet(
+        std::round(XMVectorGetX(centerLS) / texelWorld) * texelWorld,
+        std::round(XMVectorGetY(centerLS) / texelWorld) * texelWorld,
+        XMVectorGetZ(centerLS), 1.0f);
+    shadowCenter = XMVector3TransformCoord(
+        centerLS, XMMatrixInverse(nullptr, lightView));
+    shadowEye = XMVectorAdd(shadowCenter, XMVectorScale(shadowToLight, 70.0f));
+    lightView = XMMatrixLookAtLH(shadowEye, shadowCenter, shadowUp);
+
+    XMMATRIX lightProj = XMMatrixOrthographicLH(
+        2.0f * shadowExtent, 2.0f * shadowExtent, 1.0f, 160.0f);
+    XMMATRIX lightViewProj = XMMatrixMultiply(lightView, lightProj);
+
+    // NDC [-1,1] -> texture UV [0,1] with the usual Y flip. The shadow depth
+    // pass keeps the raw clip transform; only the receiver matrix gets this.
+    const XMMATRIX shadowScaleBias = XMMatrixSet(
+        0.5f, 0.0f, 0.0f, 0.0f,
+        0.0f, -0.5f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.5f, 0.5f, 0.0f, 1.0f);
+    XMMATRIX shadowTransform = XMMatrixMultiply(lightViewProj, shadowScaleBias);
+
+    XMStoreFloat4x4(&mMainPassCB.gShadowTransform, XMMatrixTranspose(shadowTransform));
+    mMainPassCB.gSunShadowMapIndex = mShadowMapSrv;
+    mMainPassCB.gShadowsEnabled = (mShadowsEnabled && mShadowMapSrv != 0) ? 1u : 0u;
+
     mCurrFrameResource->PassCB->CopyData(0, mMainPassCB);
+
+    PerPassCB shadowPass = mMainPassCB;
+    XMStoreFloat4x4(&shadowPass.gViewProj, XMMatrixTranspose(lightViewProj));
+    mCurrFrameResource->PassCB->CopyData(1, shadowPass);
 }
 
 void LitShapesApp::BuildCbvSrvUavDescriptorHeap()
@@ -722,11 +1521,15 @@ void LitShapesApp::BuildRootSignature()
     gfxRootParameters[GFX_ROOT_ARG_INSTANCEDATA_SRV].InitAsShaderResourceView(1);
     gfxRootParameters[GFX_ROOT_ARG_BONES_CBV].InitAsConstantBufferView(2);
 
+    // Bindless heaps (ResourceDescriptorHeap / SamplerDescriptorHeap) must be
+    // declared on the root signature or PSO creation rejects the shaders.
     CD3DX12_ROOT_SIGNATURE_DESC rootSigDesc(
         GFX_ROOT_ARG_COUNT,
         gfxRootParameters,
         0, nullptr,
-        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
+        D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT |
+        D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED |
+        D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED);
 
     ComPtr<ID3DBlob> serializedRootSig = nullptr;
     ComPtr<ID3DBlob> errorBlob = nullptr;
@@ -781,6 +1584,33 @@ void LitShapesApp::BuildShadersAndInputLayout()
     mShaders["gameFxVS"] = d3dUtil::CompileShader(L"Shaders\\GameFX.hlsl", vsArgs);
     mShaders["gameFxPS"] = d3dUtil::CompileShader(L"Shaders\\GameFX.hlsl", psArgs);
 
+    mShaders["postVS"] = d3dUtil::CompileShader(L"Shaders\\PostProcess.hlsl", vsArgs);
+    auto compilePost = [&](const wchar_t* entry)
+    {
+        std::vector<LPCWSTR> args = psArgs;
+        args.push_back(L"-E");
+        args.push_back(entry);
+        return d3dUtil::CompileShader(L"Shaders\\PostProcess.hlsl", args);
+    };
+    mShaders["postPrefilterPS"] = compilePost(L"PSPrefilter");
+    mShaders["postDownsamplePS"] = compilePost(L"PSDownsample");
+    mShaders["postUpsamplePS"] = compilePost(L"PSUpsample");
+    mShaders["postCompositePS"] = compilePost(L"PSComposite");
+
+    auto compileShadow = [&](const wchar_t* define)
+    {
+        std::vector<LPCWSTR> args = vsArgs;
+        if (define != nullptr)
+        {
+            args.push_back(L"-D");
+            args.push_back(define);
+        }
+        return d3dUtil::CompileShader(L"Shaders\\ShadowDepth.hlsl", args);
+    };
+    mShaders["shadowVS"] = compileShadow(nullptr);
+    mShaders["shadowSkinnedVS"] = compileShadow(L"SKINNED=1");
+    mShaders["shadowInstancedVS"] = compileShadow(L"DRAW_INSTANCED=1");
+
     mInputLayout =
     {
         { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
@@ -800,8 +1630,10 @@ void LitShapesApp::BuildShadersAndInputLayout()
 
 void LitShapesApp::BuildPSOs()
 {
+    // The scene renders into the HDR offscreen target; only the composite and
+    // ImGui write the swap-chain back buffer.
     D3D12_GRAPHICS_PIPELINE_STATE_DESC basePsoDesc = d3dUtil::InitDefaultPso(
-        mBackBufferFormat,
+        SceneColorFormat,
         mDepthStencilFormat,
         mInputLayout,
         mRootSignature.Get(),
@@ -873,11 +1705,100 @@ void LitShapesApp::BuildPSOs()
     skyPsoDesc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
     ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(
         &skyPsoDesc, IID_PPV_ARGS(&mPSOs["fx_sky"])));
+
+    auto makePostPso = [&](const char* name, IDxcBlob* pixelShader,
+                           DXGI_FORMAT rtvFormat, bool additive)
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+        desc.pRootSignature = mRootSignature.Get();
+        desc.VS = d3dUtil::ByteCodeFromBlob(mShaders["postVS"].Get());
+        desc.PS = d3dUtil::ByteCodeFromBlob(pixelShader);
+        desc.InputLayout = { nullptr, 0 };
+        desc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+        if (additive)
+        {
+            desc.BlendState.RenderTarget[0].BlendEnable = true;
+            desc.BlendState.RenderTarget[0].SrcBlend = D3D12_BLEND_ONE;
+            desc.BlendState.RenderTarget[0].DestBlend = D3D12_BLEND_ONE;
+            desc.BlendState.RenderTarget[0].BlendOp = D3D12_BLEND_OP_ADD;
+            desc.BlendState.RenderTarget[0].SrcBlendAlpha = D3D12_BLEND_ONE;
+            desc.BlendState.RenderTarget[0].DestBlendAlpha = D3D12_BLEND_ONE;
+            desc.BlendState.RenderTarget[0].BlendOpAlpha = D3D12_BLEND_OP_ADD;
+        }
+        desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        desc.DepthStencilState.DepthEnable = FALSE;
+        desc.DepthStencilState.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        desc.DepthStencilState.StencilEnable = FALSE;
+        desc.SampleMask = UINT_MAX;
+        desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        desc.NumRenderTargets = 1;
+        desc.RTVFormats[0] = rtvFormat;
+        desc.SampleDesc.Count = 1;
+
+        ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(
+            &desc, IID_PPV_ARGS(&mPSOs[name])));
+    };
+
+    makePostPso("pp_prefilter", mShaders["postPrefilterPS"].Get(), SceneColorFormat, false);
+    makePostPso("pp_downsample", mShaders["postDownsamplePS"].Get(), SceneColorFormat, false);
+    makePostPso("pp_upsample", mShaders["postUpsamplePS"].Get(), SceneColorFormat, true);
+    makePostPso("pp_composite", mShaders["postCompositePS"].Get(), mBackBufferFormat, false);
+
+    // Depth-only shadow pass. No render targets, no pixel shader.
+    const std::vector<D3D12_INPUT_ELEMENT_DESC> shadowLayout =
+    {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+    const std::vector<D3D12_INPUT_ELEMENT_DESC> shadowSkinnedLayout =
+    {
+        { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0,
+          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "WEIGHTS", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 24,
+          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+        { "BONEINDICES", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, 36,
+          D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
+    };
+
+    auto makeShadowPso = [&](const char* name, IDxcBlob* vertexShader,
+                             const std::vector<D3D12_INPUT_ELEMENT_DESC>& layout)
+    {
+        D3D12_GRAPHICS_PIPELINE_STATE_DESC desc = {};
+        desc.pRootSignature = mRootSignature.Get();
+        desc.VS = d3dUtil::ByteCodeFromBlob(vertexShader);
+        desc.PS = { nullptr, 0 };
+        desc.InputLayout = { layout.data(), (UINT)layout.size() };
+        desc.RasterizerState = CD3DX12_RASTERIZER_DESC(D3D12_DEFAULT);
+        // Thin cloth and fences still need to cast; avoid back-face acne.
+        desc.RasterizerState.CullMode = D3D12_CULL_MODE_NONE;
+        desc.RasterizerState.DepthBias = 1000;
+        desc.RasterizerState.DepthBiasClamp = 0.0f;
+        desc.RasterizerState.SlopeScaledDepthBias = 1.5f;
+        desc.BlendState = CD3DX12_BLEND_DESC(D3D12_DEFAULT);
+        desc.DepthStencilState = CD3DX12_DEPTH_STENCIL_DESC(D3D12_DEFAULT);
+        desc.DepthStencilState.StencilEnable = FALSE;
+        desc.SampleMask = UINT_MAX;
+        desc.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+        desc.NumRenderTargets = 0;
+        desc.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+        desc.DSVFormat = DXGI_FORMAT_D32_FLOAT;
+        desc.SampleDesc.Count = 1;
+
+        ThrowIfFailed(md3dDevice->CreateGraphicsPipelineState(
+            &desc, IID_PPV_ARGS(&mPSOs[name])));
+    };
+
+    makeShadowPso("shadow_opaque", mShaders["shadowVS"].Get(), shadowLayout);
+    makeShadowPso("shadow_skinned", mShaders["shadowSkinnedVS"].Get(), shadowSkinnedLayout);
+    makeShadowPso("shadow_instanced", mShaders["shadowInstancedVS"].Get(), shadowLayout);
 }
 
 void LitShapesApp::BuildFrameResources()
 {
-    constexpr UINT passCount = 1;
+    // Pass 0 = main camera, pass 1 = sun/moon shadow pass.
+    constexpr UINT passCount = 2;
     for (int i = 0; i < gNumFrameResources; ++i)
     {
         mFrameResources.push_back(std::make_unique<FrameResource>(
@@ -892,7 +1813,8 @@ void LitShapesApp::BuildMaterials()
     auto addMaterial = [&](const std::string& name,
                            const XMFLOAT4& diffuse,
                            const XMFLOAT3& fresnel,
-                           float roughness)
+                           float roughness,
+                           int surfaceType = 0)
     {
         auto material = std::make_unique<Material>();
         material->Name = name;
@@ -900,6 +1822,7 @@ void LitShapesApp::BuildMaterials()
         material->DiffuseAlbedo = diffuse;
         material->FresnelR0 = fresnel;
         material->Roughness = roughness;
+        material->SurfaceType = surfaceType;
         material->NumFramesDirty = gNumFrameResources;
         mMaterials[name] = std::move(material);
     };
@@ -909,17 +1832,17 @@ void LitShapesApp::BuildMaterials()
     addMaterial("earth", XMFLOAT4(0.190f, 0.172f, 0.128f, 1.0f),
                 XMFLOAT3(0.022f, 0.020f, 0.016f), 0.95f);
     addMaterial("wood", XMFLOAT4(0.180f, 0.138f, 0.108f, 1.0f),
-                XMFLOAT3(0.020f, 0.015f, 0.012f), 0.94f);
+                XMFLOAT3(0.020f, 0.015f, 0.012f), 0.94f, 13);
     addMaterial("hill", XMFLOAT4(0.100f, 0.118f, 0.150f, 1.0f),
                 XMFLOAT3(0.010f, 0.012f, 0.018f), 1.0f);
     addMaterial("stone", XMFLOAT4(0.300f, 0.305f, 0.340f, 1.0f),
-                XMFLOAT3(0.045f, 0.048f, 0.062f), 0.88f);
+                XMFLOAT3(0.045f, 0.048f, 0.062f), 0.88f, 12);
     addMaterial("enemyBone", XMFLOAT4(0.55f, 0.52f, 0.45f, 1.0f),
-                XMFLOAT3(0.06f, 0.06f, 0.055f), 0.75f);
+                XMFLOAT3(0.06f, 0.06f, 0.055f), 0.75f, 15);
     addMaterial("enemyCharge", XMFLOAT4(0.95f, 0.43f, 0.13f, 1.0f),
                 XMFLOAT3(0.18f, 0.07f, 0.02f), 0.35f);
     addMaterial("decorBone", XMFLOAT4(0.34f, 0.32f, 0.28f, 1.0f),
-                XMFLOAT3(0.035f, 0.035f, 0.035f), 0.9f);
+                XMFLOAT3(0.035f, 0.035f, 0.035f), 0.9f, 15);
     addMaterial("ghostBody", XMFLOAT4(0.190f, 0.330f, 0.410f, 1.0f),
                 XMFLOAT3(0.14f, 0.24f, 0.30f), 0.62f);
     addMaterial("ghostHood", XMFLOAT4(0.150f, 0.270f, 0.340f, 1.0f),
@@ -938,6 +1861,13 @@ void LitShapesApp::BuildMaterials()
                 XMFLOAT3(1.0f, 0.2f, 0.03f), 0.3f);
     addMaterial("fireTrail", XMFLOAT4(1.0f, 0.38f, 0.07f, 1.0f),
                 XMFLOAT3(1.0f, 0.25f, 0.04f), 0.3f);
+    // Lich ghost fire is green so it reads apart from skull fire.
+    addMaterial("lichFire", XMFLOAT4(0.45f, 0.95f, 0.55f, 1.0f),
+                XMFLOAT3(0.25f, 1.0f, 0.35f), 0.25f);
+    addMaterial("lichHalo", XMFLOAT4(0.20f, 0.80f, 0.38f, 1.0f),
+                XMFLOAT3(0.15f, 0.8f, 0.3f), 0.3f);
+    addMaterial("hexZone", XMFLOAT4(0.48f, 0.16f, 0.68f, 1.0f),
+                XMFLOAT3(0.35f, 0.10f, 0.55f), 0.45f);
     addMaterial("chargeGlow", XMFLOAT4(1.0f, 0.72f, 0.24f, 1.0f),
                 XMFLOAT3(1.0f, 0.6f, 0.2f), 0.2f);
     addMaterial("telegraph", XMFLOAT4(0.95f, 0.16f, 0.06f, 1.0f),
@@ -970,18 +1900,31 @@ void LitShapesApp::BuildMaterials()
     {
         const std::string name = "playerPart" + std::to_string(i);
         addMaterial(name, mPlayerParts[i].DiffuseAlbedo,
-                    XMFLOAT3(0.05f, 0.05f, 0.05f), mPlayerParts[i].Roughness);
+                    XMFLOAT3(0.05f, 0.05f, 0.05f), mPlayerParts[i].Roughness, 14);
         mPlayerPartMats.push_back(mMaterials[name].get());
     }
 
     // Same treatment for every Blender-authored prop and the risen.
+    auto surfaceTypeFor = [](const std::string& setName) -> int
+    {
+        if (setName == "tree")
+            return 13;
+        if (setName == "fence" || setName == "lantern")
+            return 14;
+        if (setName == "zombie")
+            return 0;
+        return 12;
+    };
+
     auto addModelMaterials = [&](const std::string& setName, PropSet& set)
     {
+        const int surface = surfaceTypeFor(setName);
         for (size_t i = 0; i < set.Parts.size(); ++i)
         {
             const std::string name = setName + "_part" + std::to_string(i);
             addMaterial(name, set.Parts[i].DiffuseAlbedo,
-                        XMFLOAT3(0.05f, 0.05f, 0.05f), set.Parts[i].Roughness);
+                        XMFLOAT3(0.05f, 0.05f, 0.05f), set.Parts[i].Roughness,
+                        surface);
             set.Mats.push_back(mMaterials[name].get());
         }
     };
@@ -989,6 +1932,39 @@ void LitShapesApp::BuildMaterials()
     for (auto& entry : mPropTypes)
         addModelMaterials(entry.first, entry.second);
     addModelMaterials("zombie", mZombieModel);
+
+    // Warden/lich groups use material details chosen per colour group (metal
+    // armour, cloth robes, bone): glow groups are drawn as emissive FX parts.
+    auto addNewEnemyMaterials = [&](const std::string& setName, PropSet& set)
+    {
+        for (size_t i = 0; i < set.Parts.size(); ++i)
+        {
+            const TxtModelPart& part = set.Parts[i];
+            const std::string name = setName + "_part" + std::to_string(i);
+            const bool glow = IsGlowPart(part);
+            addMaterial(name, part.DiffuseAlbedo,
+                        glow ? XMFLOAT3(1.0f, 1.0f, 1.0f)
+                             : XMFLOAT3(0.05f, 0.05f, 0.05f),
+                        part.Roughness,
+                        glow ? 0 : DetailSurfaceForPart(part, setName));
+            set.Mats.push_back(mMaterials[name].get());
+        }
+    };
+    addNewEnemyMaterials("warden", mWardenModel);
+    addNewEnemyMaterials("lich", mLichModel);
+    addNewEnemyMaterials("boss", mBossModel);
+
+    // Boss phase cores and its crimson fire.
+    addMaterial("bossCore1", XMFLOAT4(0.95f, 0.16f, 0.30f, 1.0f),
+                XMFLOAT3(1.0f, 0.2f, 0.35f), 0.25f);
+    addMaterial("bossCore2", XMFLOAT4(0.80f, 0.20f, 0.95f, 1.0f),
+                XMFLOAT3(0.9f, 0.25f, 1.0f), 0.25f);
+    addMaterial("bossCore3", XMFLOAT4(0.65f, 0.85f, 1.00f, 1.0f),
+                XMFLOAT3(0.7f, 0.9f, 1.0f), 0.25f);
+    addMaterial("bossFire", XMFLOAT4(0.95f, 0.20f, 0.45f, 1.0f),
+                XMFLOAT3(1.0f, 0.25f, 0.45f), 0.25f);
+    addMaterial("bossHalo", XMFLOAT4(0.70f, 0.10f, 0.85f, 1.0f),
+                XMFLOAT3(0.7f, 0.1f, 1.0f), 0.3f);
 }
 
 void LitShapesApp::BuildArena()
@@ -1303,11 +2279,11 @@ void LitShapesApp::AddStaticCollider(float x, float z, float radius)
     mStaticColliders.push_back({ x, z, radius });
 }
 
-void LitShapesApp::GeneratePylonSpots()
+void LitShapesApp::GeneratePylonSpots(uint32_t seed)
 {
     mPylonSpots.clear();
 
-    std::mt19937 rng(20261202u);
+    std::mt19937 rng(seed);
     auto randomRange = [&rng](float a, float b)
     {
         std::uniform_real_distribution<float> dist(a, b);
@@ -1398,7 +2374,7 @@ void LitShapesApp::GeneratePylonSpots()
 
 void LitShapesApp::BuildPylons()
 {
-    GeneratePylonSpots();
+    GeneratePylonSpots(20261202u);
 
     MeshGeometry* shapeGeo = mGeometries["shapeGeo"].get();
     Material* stone = mMaterials["stone"].get();
@@ -1420,6 +2396,9 @@ void LitShapesApp::BuildPylons()
         const float px = mPylonSpots[(size_t)i].X;
         const float pz = mPylonSpots[(size_t)i].Z;
 
+        actor.Parts.clear();
+        actor.PartLocals.clear();
+
         if (useModel)
         {
             PropSet& set = modelIt->second;
@@ -1428,8 +2407,8 @@ void LitShapesApp::BuildPylons()
                 MeshGeometry* geo = set.Parts[p].Geometry.get();
                 RenderItem* item = AddRenderItem(
                     RenderLayer::Opaque, set.Mats[p], geo, geo->DrawArgs["model"], false);
-                StoreWorld(item, XMMatrixTranslation(px, 0.0f, pz));
                 actor.Parts.push_back(item);
+                actor.PartLocals.push_back(XMMatrixIdentity());
             }
         }
         else
@@ -1438,22 +2417,25 @@ void LitShapesApp::BuildPylons()
             // model is missing from bin/Models/props.
             RenderItem* base = AddRenderItem(RenderLayer::Opaque, stone, shapeGeo,
                                              shapeGeo->DrawArgs["box"], false);
-            StoreWorld(base, XMMatrixScaling(1.45f, 0.30f, 1.45f) *
-                             XMMatrixTranslation(px, 0.15f, pz));
             actor.Parts.push_back(base);
+            actor.PartLocals.push_back(XMMatrixScaling(1.45f, 0.30f, 1.45f) *
+                                       XMMatrixTranslation(0.0f, 0.15f, 0.0f));
 
             RenderItem* shaft = AddRenderItem(RenderLayer::Opaque, stone, shapeGeo,
                                               shapeGeo->DrawArgs["cylinder"], false);
-            StoreWorld(shaft, XMMatrixScaling(0.34f, 0.85f, 0.34f) *
-                              XMMatrixTranslation(px, 1.55f, pz));
             actor.Parts.push_back(shaft);
+            actor.PartLocals.push_back(XMMatrixScaling(0.34f, 0.85f, 0.34f) *
+                                       XMMatrixTranslation(0.0f, 1.55f, 0.0f));
 
             RenderItem* spire = AddRenderItem(RenderLayer::Opaque, crystalMat, shapeGeo,
                                               shapeGeo->DrawArgs["box"], false);
-            StoreWorld(spire, XMMatrixScaling(0.36f, 0.95f, 0.36f) *
-                              XMMatrixTranslation(px, 2.95f, pz));
             actor.Parts.push_back(spire);
+            actor.PartLocals.push_back(XMMatrixScaling(0.36f, 0.95f, 0.36f) *
+                                       XMMatrixTranslation(0.0f, 2.95f, 0.0f));
         }
+
+        for (size_t p = 0; p < actor.Parts.size(); ++p)
+            StoreWorld(actor.Parts[p], actor.PartLocals[p] * XMMatrixTranslation(px, 0.0f, pz));
 
         actor.Crystal = AddRenderItem(RenderLayer::FxOpaque, crystalMat, shapeGeo,
                                       shapeGeo->DrawArgs["sphere"], false);
@@ -1467,9 +2449,32 @@ void LitShapesApp::BuildPylons()
 
         actor.Scorch = AddRenderItem(RenderLayer::Opaque, scorchMat, shapeGeo,
                                      shapeGeo->DrawArgs["quad"], false);
-        StoreWorld(actor.Scorch, XMMatrixScaling(2.6f, 2.6f, 1.0f) *
-                                 XMMatrixRotationX(XM_PIDIV2) *
-                                 XMMatrixTranslation(px, 0.016f, pz));
+        actor.ScorchLocal = XMMatrixScaling(2.6f, 2.6f, 1.0f) *
+                            XMMatrixRotationX(XM_PIDIV2) *
+                            XMMatrixTranslation(0.0f, 0.016f, 0.0f);
+        StoreWorld(actor.Scorch, actor.ScorchLocal * XMMatrixTranslation(px, 0.0f, pz));
+    }
+}
+
+void LitShapesApp::RepositionPylons(uint32_t seed)
+{
+    // The graveyard itself keeps its fixed layout (and colliders); only the
+    // ritual pylons move per run.
+    GeneratePylonSpots(seed);
+    mGame.SetPylonSpots(mPylonSpots);
+
+    for (int i = 0; i < SurvivalGame::MaxPylons; ++i)
+    {
+        PylonActor& actor = mPylonActors[(size_t)i];
+        const float px = mPylonSpots[(size_t)i].X;
+        const float pz = mPylonSpots[(size_t)i].Z;
+        const XMMATRIX origin = XMMatrixTranslation(px, 0.0f, pz);
+
+        for (size_t p = 0; p < actor.Parts.size() && p < actor.PartLocals.size(); ++p)
+            StoreWorld(actor.Parts[p], actor.PartLocals[p] * origin);
+
+        if (actor.Scorch != nullptr)
+            StoreWorld(actor.Scorch, actor.ScorchLocal * origin);
     }
 }
 
@@ -1565,6 +2570,174 @@ void LitShapesApp::BuildZombies()
     }
 }
 
+void LitShapesApp::BuildWardens()
+{
+    MeshGeometry* shapeGeo = mGeometries["shapeGeo"].get();
+    mWardenActors.clear();
+    mWardenActors.resize(SurvivalGame::MaxWardens);
+
+    mUseWardenModel = !mWardenModel.Parts.empty() &&
+        mWardenModel.Mats.size() == mWardenModel.Parts.size();
+
+    for (int i = 0; i < SurvivalGame::MaxWardens; ++i)
+    {
+        ModelActor& actor = mWardenActors[(size_t)i];
+
+        if (mUseWardenModel)
+        {
+            for (size_t p = 0; p < mWardenModel.Parts.size(); ++p)
+            {
+                MeshGeometry* geo = mWardenModel.Parts[p].Geometry.get();
+                const bool glow = IsGlowPart(mWardenModel.Parts[p]);
+                RenderItem* item = AddRenderItem(
+                    glow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
+                    mWardenModel.Mats[p], geo, geo->DrawArgs["model"], false);
+                if (glow)
+                {
+                    item->FxType = 5;
+                    item->FxParams = XMFLOAT4(1.8f, 0.33f * (float)p, 0.0f, 0.0f);
+                }
+                actor.Parts.push_back(item);
+            }
+        }
+        else
+        {
+            // Primitive stand-in keeps the elite visible if the model is missing.
+            Material* bone = mMaterials["enemyBone"].get();
+            Material* metal = mMaterials["stone"].get();
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, bone, shapeGeo,
+                                                shapeGeo->DrawArgs["box"], false));
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, metal, shapeGeo,
+                                                shapeGeo->DrawArgs["box"], false));
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, metal, shapeGeo,
+                                                shapeGeo->DrawArgs["box"], false));
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, bone, shapeGeo,
+                                                shapeGeo->DrawArgs["box"], false));
+        }
+
+        for (int e = 0; e < 2; ++e)
+        {
+            actor.Eyes[e] = AddRenderItem(RenderLayer::FxOpaque, mMaterials["chargeGlow"].get(),
+                                          shapeGeo, shapeGeo->DrawArgs["sphere"], false);
+            actor.Eyes[e]->FxType = 5;
+            actor.Eyes[e]->FxParams = XMFLOAT4(2.5f, 0.61f + 0.07f * (float)e, 0.0f, 0.0f);
+        }
+    }
+}
+
+void LitShapesApp::BuildLiches()
+{
+    MeshGeometry* shapeGeo = mGeometries["shapeGeo"].get();
+    mLichActors.clear();
+    mLichActors.resize(SurvivalGame::MaxLiches);
+
+    mUseLichModel = !mLichModel.Parts.empty() &&
+        mLichModel.Mats.size() == mLichModel.Parts.size();
+
+    for (int i = 0; i < SurvivalGame::MaxLiches; ++i)
+    {
+        ModelActor& actor = mLichActors[(size_t)i];
+
+        if (mUseLichModel)
+        {
+            for (size_t p = 0; p < mLichModel.Parts.size(); ++p)
+            {
+                MeshGeometry* geo = mLichModel.Parts[p].Geometry.get();
+                const bool glow = IsGlowPart(mLichModel.Parts[p]);
+                RenderItem* item = AddRenderItem(
+                    glow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
+                    mLichModel.Mats[p], geo, geo->DrawArgs["model"], false);
+                if (glow)
+                {
+                    item->FxType = 5;
+                    item->FxParams = XMFLOAT4(1.6f, 0.47f * (float)p, 0.0f, 0.0f);
+                }
+                actor.Parts.push_back(item);
+            }
+        }
+        else
+        {
+            Material* robe = mMaterials["ghostBody"].get();
+            Material* dark = mMaterials["ghostHood"].get();
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, robe, shapeGeo,
+                                                shapeGeo->DrawArgs["cylinder"], false));
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, dark, shapeGeo,
+                                                shapeGeo->DrawArgs["sphere"], false));
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, dark, shapeGeo,
+                                                shapeGeo->DrawArgs["box"], false));
+            actor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, robe, shapeGeo,
+                                                shapeGeo->DrawArgs["sphere"], false));
+        }
+
+        for (int e = 0; e < 2; ++e)
+        {
+            actor.Eyes[e] = AddRenderItem(RenderLayer::FxOpaque, mMaterials["zombieEye"].get(),
+                                          shapeGeo, shapeGeo->DrawArgs["sphere"], false);
+            actor.Eyes[e]->FxType = 5;
+            actor.Eyes[e]->FxParams = XMFLOAT4(2.0f, 0.71f + 0.09f * (float)e, 0.0f, 0.0f);
+        }
+    }
+}
+
+void LitShapesApp::BuildBoss()
+{
+    MeshGeometry* shapeGeo = mGeometries["shapeGeo"].get();
+    mBossActor = {};
+    mBossCoreParts.clear();
+
+    mUseBossModel = !mBossModel.Parts.empty() &&
+        mBossModel.Mats.size() == mBossModel.Parts.size();
+
+    if (mUseBossModel)
+    {
+        for (size_t p = 0; p < mBossModel.Parts.size(); ++p)
+        {
+            MeshGeometry* geo = mBossModel.Parts[p].Geometry.get();
+            const bool glow = IsGlowPart(mBossModel.Parts[p]);
+            RenderItem* item = AddRenderItem(
+                glow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
+                glow ? mMaterials["bossCore1"].get() : mBossModel.Mats[p],
+                geo, geo->DrawArgs["model"], false);
+            if (glow)
+            {
+                item->FxType = 5;
+                item->FxParams = XMFLOAT4(1.9f, 0.43f * (float)p, 0.0f, 0.0f);
+                mBossCoreParts.push_back(item);
+            }
+            mBossActor.Parts.push_back(item);
+        }
+    }
+    else
+    {
+        Material* bone = mMaterials["enemyBone"].get();
+        Material* metal = mMaterials["stone"].get();
+        mBossActor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, bone, shapeGeo,
+                                                 shapeGeo->DrawArgs["box"], false));
+        mBossActor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, bone, shapeGeo,
+                                                 shapeGeo->DrawArgs["box"], false));
+        mBossActor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, metal, shapeGeo,
+                                                 shapeGeo->DrawArgs["box"], false));
+        mBossActor.Parts.push_back(AddRenderItem(RenderLayer::Opaque, bone, shapeGeo,
+                                                 shapeGeo->DrawArgs["box"], false));
+        RenderItem* core = AddRenderItem(RenderLayer::FxOpaque,
+                                         mMaterials["bossCore1"].get(), shapeGeo,
+                                         shapeGeo->DrawArgs["sphere"], false);
+        core->FxType = 5;
+        core->FxParams = XMFLOAT4(2.0f, 0.37f, 0.0f, 0.0f);
+        mBossCoreParts.push_back(core);
+        mBossActor.Parts.push_back(core);
+    }
+
+    for (int e = 0; e < 2; ++e)
+    {
+        mBossActor.Eyes[e] = AddRenderItem(RenderLayer::FxOpaque,
+                                           mMaterials["bossCore1"].get(), shapeGeo,
+                                           shapeGeo->DrawArgs["sphere"], false);
+        mBossActor.Eyes[e]->FxType = 5;
+        mBossActor.Eyes[e]->FxParams = XMFLOAT4(2.6f, 0.57f + 0.07f * (float)e, 0.0f, 0.0f);
+    }
+}
+
 void LitShapesApp::BuildPlayerGhost()
 {
     MeshGeometry* shapeGeo = mGeometries["shapeGeo"].get();
@@ -1648,6 +2821,18 @@ void LitShapesApp::BuildEffectRenderPool()
     mSlashArc->FxType = 8;
     mSlashArc->FxParams = XMFLOAT4(1.5f, 0.41f, 0.0f, 0.0f);
 
+    mShieldArc = AddRenderItem(
+        RenderLayer::FxAdditive, mMaterials["soulHalo"].get(), shapeGeo,
+        shapeGeo->DrawArgs["quad"], false);
+    mShieldArc->FxType = 9;
+    mShieldArc->FxParams = XMFLOAT4(1.0f, 0.0f, 0.0f, 0.0f);
+
+    mNovaRing = AddRenderItem(
+        RenderLayer::FxAdditive, mMaterials["eyeGlow"].get(), shapeGeo,
+        shapeGeo->DrawArgs["quad"], false);
+    mNovaRing->FxType = 10;
+    mNovaRing->FxParams = XMFLOAT4(1.0f, 0.0f, 0.0f, 0.0f);
+
     for (int i = 0; i < MaxTrailParticles; ++i)
     {
         mTrailItems[i] = AddRenderItem(
@@ -1673,6 +2858,51 @@ void LitShapesApp::BuildEffectRenderPool()
         mTelegraphItems[i]->FxType = 3;
         mTelegraphItems[i]->FxParams = XMFLOAT4(0.9f, 0.23f * (float)i, 0.0f, 0.0f);
     }
+
+    for (int i = 0; i < SurvivalGame::MaxWardens; ++i)
+    {
+        mWardenTelegraphs[i] = AddRenderItem(
+            RenderLayer::FxAdditive, mMaterials["telegraph"].get(), shapeGeo,
+            shapeGeo->DrawArgs["quad"], false);
+        mWardenTelegraphs[i]->FxType = 11; // FX_LINE
+        mWardenTelegraphs[i]->FxParams = XMFLOAT4(1.0f, 0.31f + 0.17f * (float)i, 0.0f, 0.0f);
+    }
+
+    for (int i = 0; i < SurvivalGame::MaxHexes; ++i)
+    {
+        mHexItems[i] = AddRenderItem(
+            RenderLayer::FxAdditive, mMaterials["hexZone"].get(), shapeGeo,
+            shapeGeo->DrawArgs["quad"], false);
+        mHexItems[i]->FxType = 12; // FX_HEX
+        mHexItems[i]->FxParams = XMFLOAT4(1.0f, 0.19f * (float)i, 0.0f, 0.0f);
+    }
+
+    for (int i = 0; i < SurvivalGame::MaxPickups; ++i)
+    {
+        mPickupCores[i] = AddRenderItem(
+            RenderLayer::FxOpaque, mMaterials["soulCore"].get(), shapeGeo,
+            shapeGeo->DrawArgs["sphere"], false);
+        mPickupCores[i]->FxType = 5; // FX_EYE glow
+        mPickupCores[i]->FxParams = XMFLOAT4(1.7f, 0.13f * (float)i, 0.0f, 0.0f);
+
+        mPickupHalos[i] = AddRenderItem(
+            RenderLayer::FxAdditive, mMaterials["soulHalo"].get(), shapeGeo,
+            shapeGeo->DrawArgs["sphere"], false);
+        mPickupHalos[i]->FxType = 1; // FX_FIRE_HALO rim
+        mPickupHalos[i]->FxParams = XMFLOAT4(0.85f, 0.17f * (float)i, 0.0f, 0.0f);
+    }
+
+    mBossTelegraph = AddRenderItem(
+        RenderLayer::FxAdditive, mMaterials["telegraph"].get(), shapeGeo,
+        shapeGeo->DrawArgs["quad"], false);
+    mBossTelegraph->FxType = 11; // FX_LINE
+    mBossTelegraph->FxParams = XMFLOAT4(1.3f, 0.77f, 0.0f, 0.0f);
+
+    mBossNovaRing = AddRenderItem(
+        RenderLayer::FxAdditive, mMaterials["bossCore2"].get(), shapeGeo,
+        shapeGeo->DrawArgs["quad"], false);
+    mBossNovaRing->FxType = 10; // FX_NOVA
+    mBossNovaRing->FxParams = XMFLOAT4(2.2f, 0.83f, 0.0f, 0.0f);
 }
 
 bool LitShapesApp::AddModelInstance(const std::string& type, const XMMATRIX& world)
@@ -1702,6 +2932,7 @@ RenderItem* LitShapesApp::AddRenderItem(RenderLayer layer, Material* mat, MeshGe
     ritem->StartIndexLocation = drawArgs.StartIndexLocation;
     ritem->BaseVertexLocation = drawArgs.BaseVertexLocation;
     ritem->Visible = visible;
+    ritem->FxType = mat != nullptr ? (uint32_t)mat->SurfaceType : 0;
 
     RenderItem* result = ritem.get();
     mAllRitems.push_back(std::move(ritem));
@@ -1726,11 +2957,19 @@ void LitShapesApp::SyncGameToRenderItems(float dt)
     UpdatePlayerVisuals(dt);
     UpdateEnemyVisuals();
     UpdateZombieVisuals(dt);
+    UpdateWardenVisuals(dt);
+    UpdateLichVisuals(dt);
+    UpdateBossVisuals(dt);
+    UpdateHexVisuals();
+    UpdatePickupVisuals();
     UpdateFireballVisuals();
     UpdateBoltVisuals();
     UpdatePylonVisuals();
     UpdateSlashVisual();
-    UpdateTrailParticles(mGame.GetState() == SurvivalGame::RunState::Playing ? dt : 0.0f);
+    UpdateDefenseVisuals();
+    // Let existing sparks finish dissipating after death/victory instead of
+    // freezing mid-air with the simulation (P9).
+    UpdateTrailParticles(mGame.GetState() == SurvivalGame::RunState::Paused ? 0.0f : dt);
     BuildSkullInstances();
 }
 
@@ -1739,7 +2978,7 @@ void LitShapesApp::UpdateSkyVisuals()
     if (mSkyDome == nullptr)
         return;
 
-    const SurvivalGame::Player& player = mGame.GetPlayer();
+    const SurvivalGame::Player player = mGame.GetPlayerRender();
     StoreWorld(mSkyDome, XMMatrixScaling(220.0f, 220.0f, 220.0f) *
                           XMMatrixTranslation(player.X, 0.0f, player.Z));
     mSkyDome->FxParams = XMFLOAT4(mToSun.x, mToSun.y, mToSun.z, mDaylight);
@@ -1747,7 +2986,7 @@ void LitShapesApp::UpdateSkyVisuals()
 
 void LitShapesApp::UpdatePlayerVisuals(float dt)
 {
-    const SurvivalGame::Player& player = mGame.GetPlayer();
+    const SurvivalGame::Player player = mGame.GetPlayerRender();
     const float bob = 0.055f * std::sin(mVisualTime * 2.2f);
     const float yaw = player.Yaw;
     const float px = player.X;
@@ -2028,7 +3267,7 @@ void LitShapesApp::UpdateEnemyVisuals()
 {
     for (int i = 0; i < SurvivalGame::MaxEnemies; ++i)
     {
-        const SurvivalGame::Enemy& enemy = mGame.GetEnemy(i);
+        const SurvivalGame::Enemy enemy = mGame.GetEnemyRender(i);
         const bool charging = enemy.Active &&
             enemy.Phase == SurvivalGame::EnemyPhase::Windup;
 
@@ -2071,7 +3310,7 @@ void LitShapesApp::UpdateZombieVisuals(float dt)
     for (int i = 0; i < SurvivalGame::MaxZombies; ++i)
     {
         ZombieActor& actor = mZombieActors[(size_t)i];
-        const SurvivalGame::Zombie& zombie = mGame.GetZombie(i);
+        const SurvivalGame::Zombie zombie = mGame.GetZombieRender(i);
         const bool active = i < activeCount && zombie.Active;
 
         auto hideActor = [&]()
@@ -2216,11 +3455,511 @@ void LitShapesApp::UpdateZombieVisuals(float dt)
     }
 }
 
+void LitShapesApp::UpdateWardenVisuals(float dt)
+{
+    const int activeCount = mGame.GetActiveWardenCount();
+
+    for (int i = 0; i < SurvivalGame::MaxWardens; ++i)
+    {
+        ModelActor& actor = mWardenActors[(size_t)i];
+        const SurvivalGame::Warden warden = mGame.GetWardenRender(i);
+        const bool active = i < activeCount && warden.Active;
+
+        auto hideActor = [&]()
+        {
+            for (RenderItem* item : actor.Parts)
+                item->Visible = false;
+            for (int e = 0; e < 2; ++e)
+                actor.Eyes[e]->Visible = false;
+        };
+
+        auto placeBody = [&](const XMMATRIX& root)
+        {
+            if (mUseWardenModel)
+            {
+                for (RenderItem* item : actor.Parts)
+                {
+                    item->Visible = true;
+                    StoreWorld(item, root);
+                }
+            }
+            else
+            {
+                for (size_t p = 0; p < actor.Parts.size(); ++p)
+                {
+                    XMMATRIX local;
+                    switch (p)
+                    {
+                    case 0:
+                        local = XMMatrixScaling(0.95f, 1.50f, 0.60f) *
+                                XMMatrixTranslation(0.0f, 1.75f, 0.0f);
+                        break;
+                    case 1:
+                        local = XMMatrixScaling(0.50f, 0.55f, 0.50f) *
+                                XMMatrixTranslation(0.0f, 3.05f, 0.0f);
+                        break;
+                    case 2:
+                        local = XMMatrixScaling(0.10f, 2.40f, 0.10f) *
+                                XMMatrixTranslation(0.80f, 1.35f, 0.0f);
+                        break;
+                    default:
+                        local = XMMatrixScaling(1.05f, 1.00f, 0.75f) *
+                                XMMatrixTranslation(0.0f, 0.55f, 0.0f);
+                        break;
+                    }
+                    actor.Parts[p]->Visible = true;
+                    StoreWorld(actor.Parts[p], local * root);
+                }
+            }
+        };
+
+        // Ground telegraph: a stretched quad along the locked charge line.
+        RenderItem* telegraph = mWardenTelegraphs[i];
+        const bool warning = active &&
+            (warden.Phase == SurvivalGame::WardenPhase::Windup ||
+             warden.Phase == SurvivalGame::WardenPhase::Charge);
+        telegraph->Visible = warning;
+        if (warning)
+        {
+            constexpr float length = 13.0f;
+            const float dirX = warden.ChargeDirX;
+            const float dirZ = warden.ChargeDirZ;
+            const float yaw = std::atan2(dirX, dirZ);
+            StoreWorld(telegraph,
+                       XMMatrixScaling(1.7f, length, 1.0f) *
+                       XMMatrixRotationX(XM_PIDIV2) *
+                       XMMatrixRotationY(yaw) *
+                       XMMatrixTranslation(warden.X + dirX * (length * 0.5f), 0.025f,
+                                           warden.Z + dirZ * (length * 0.5f)));
+            const bool charging = warden.Phase == SurvivalGame::WardenPhase::Charge;
+            telegraph->FxParams.x = charging ? 1.35f : 0.9f;
+            telegraph->FxParams.z = charging ? 1.0f
+                : Clampf(warden.PhaseTimer / SurvivalGame::WardenWindupTime,
+                         0.0f, 1.0f);
+        }
+
+        if (!active)
+        {
+            if (actor.DeathTimer <= 0.0f)
+            {
+                hideActor();
+                continue;
+            }
+
+            actor.DeathTimer = std::max(0.0f, actor.DeathTimer - dt);
+            const float progress = 1.0f - actor.DeathTimer;
+            const float sink = -2.4f * SmoothStep01(progress);
+
+            const XMMATRIX root =
+                XMMatrixRotationZ(0.18f * progress) *
+                XMMatrixRotationX(0.10f + 0.40f * progress) *
+                XMMatrixRotationY(actor.DeathYaw) *
+                XMMatrixTranslation(actor.DeathX, sink, actor.DeathZ);
+            placeBody(root);
+            for (int e = 0; e < 2; ++e)
+                actor.Eyes[e]->Visible = false;
+            continue;
+        }
+
+        actor.DeathTimer = 0.0f;
+
+        float rise = 0.0f;
+        if (warden.Phase == SurvivalGame::WardenPhase::Spawning)
+        {
+            const float t = Clampf(warden.SpawnTimer / SurvivalGame::WardenSpawnTime,
+                                   0.0f, 1.0f);
+            rise = -2.4f * (1.0f - SmoothStep01(t));
+        }
+
+        float deltaYaw = warden.Yaw - actor.SmoothYaw;
+        while (deltaYaw > Pi)
+            deltaYaw -= TwoPi;
+        while (deltaYaw < -Pi)
+            deltaYaw += TwoPi;
+        actor.SmoothYaw += deltaYaw * (1.0f - std::exp(-9.0f * std::max(dt, 0.0f)));
+
+        const float speed = std::sqrt(warden.VelX * warden.VelX + warden.VelZ * warden.VelZ);
+        const float walkT = Clampf(speed / SurvivalGame::WardenStalkSpeed, 0.0f, 1.0f);
+        const float bob = walkT * 0.06f * std::fabs(std::sin(mVisualTime * 5.0f + (float)i * 1.9f));
+        const float lean = warden.Phase == SurvivalGame::WardenPhase::Charge ? 0.32f
+                          : (warden.Phase == SurvivalGame::WardenPhase::Windup ? 0.18f : 0.06f);
+
+        const XMMATRIX root =
+            XMMatrixRotationX(lean) *
+            XMMatrixRotationY(actor.SmoothYaw) *
+            XMMatrixTranslation(warden.X, rise + bob, warden.Z);
+        placeBody(root);
+
+        const float flash = warden.HitFlash > 0.0f ? warden.HitFlash / 0.15f : 0.0f;
+        const float chargeGlow =
+            (warden.Phase == SurvivalGame::WardenPhase::Windup ||
+             warden.Phase == SurvivalGame::WardenPhase::Charge) ? 1.8f : 0.0f;
+        for (int e = 0; e < 2; ++e)
+        {
+            XMMATRIX eyeWorld =
+                XMMatrixScaling(0.095f, 0.060f, 0.050f) *
+                XMMatrixTranslation(-0.13f + 0.26f * (float)e, 3.03f, 0.27f) *
+                root;
+            RenderItem* eye = actor.Eyes[e];
+            eye->Visible = true;
+            StoreWorld(eye, eyeWorld);
+            eye->FxParams.x = 2.4f + chargeGlow + 6.0f * flash;
+        }
+    }
+}
+
+void LitShapesApp::UpdateLichVisuals(float dt)
+{
+    const int activeCount = mGame.GetActiveLichCount();
+
+    for (int i = 0; i < SurvivalGame::MaxLiches; ++i)
+    {
+        ModelActor& actor = mLichActors[(size_t)i];
+        const SurvivalGame::Lich lich = mGame.GetLichRender(i);
+        const bool active = i < activeCount && lich.Active;
+
+        auto hideActor = [&]()
+        {
+            for (RenderItem* item : actor.Parts)
+                item->Visible = false;
+            for (int e = 0; e < 2; ++e)
+                actor.Eyes[e]->Visible = false;
+        };
+
+        auto placeBody = [&](const XMMATRIX& root)
+        {
+            if (mUseLichModel)
+            {
+                for (RenderItem* item : actor.Parts)
+                {
+                    item->Visible = true;
+                    StoreWorld(item, root);
+                }
+            }
+            else
+            {
+                for (size_t p = 0; p < actor.Parts.size(); ++p)
+                {
+                    XMMATRIX local;
+                    switch (p)
+                    {
+                    case 0:
+                        local = XMMatrixScaling(0.35f, 1.60f, 0.35f) *
+                                XMMatrixTranslation(0.0f, 0.80f, 0.0f);
+                        break;
+                    case 1:
+                        local = XMMatrixScaling(0.28f, 0.25f, 0.28f) *
+                                XMMatrixTranslation(0.0f, 1.90f, 0.0f);
+                        break;
+                    case 2:
+                        local = XMMatrixScaling(0.06f, 1.90f, 0.06f) *
+                                XMMatrixTranslation(0.45f, 1.00f, 0.10f);
+                        break;
+                    default:
+                        local = XMMatrixScaling(0.16f, 0.16f, 0.16f) *
+                                XMMatrixTranslation(0.45f, 2.05f, 0.10f);
+                        break;
+                    }
+                    actor.Parts[p]->Visible = true;
+                    StoreWorld(actor.Parts[p], local * root);
+                }
+            }
+        };
+
+        if (!active)
+        {
+            if (actor.DeathTimer <= 0.0f)
+            {
+                hideActor();
+                continue;
+            }
+
+            actor.DeathTimer = std::max(0.0f, actor.DeathTimer - dt);
+            const float progress = 1.0f - actor.DeathTimer;
+            const float sink = -2.2f * SmoothStep01(progress);
+
+            const XMMATRIX root =
+                XMMatrixRotationZ(0.22f * progress) *
+                XMMatrixRotationX(0.35f * progress) *
+                XMMatrixRotationY(actor.DeathYaw) *
+                XMMatrixTranslation(actor.DeathX, 0.45f + sink, actor.DeathZ);
+            placeBody(root);
+            for (int e = 0; e < 2; ++e)
+                actor.Eyes[e]->Visible = false;
+            continue;
+        }
+
+        actor.DeathTimer = 0.0f;
+
+        float rise = 0.0f;
+        if (lich.Phase == SurvivalGame::LichPhase::Spawning)
+        {
+            const float t = Clampf(lich.SpawnTimer / SurvivalGame::LichSpawnTime,
+                                   0.0f, 1.0f);
+            rise = -2.2f * (1.0f - SmoothStep01(t));
+        }
+
+        float deltaYaw = lich.Yaw - actor.SmoothYaw;
+        while (deltaYaw > Pi)
+            deltaYaw -= TwoPi;
+        while (deltaYaw < -Pi)
+            deltaYaw += TwoPi;
+        actor.SmoothYaw += deltaYaw * (1.0f - std::exp(-8.0f * std::max(dt, 0.0f)));
+
+        const float hover = 0.45f + 0.06f * std::sin(mVisualTime * 1.7f + (float)i * 2.3f);
+        const float sway = 0.035f * std::sin(mVisualTime * 1.3f + (float)i);
+
+        const XMMATRIX root =
+            XMMatrixRotationZ(sway) *
+            XMMatrixRotationY(actor.SmoothYaw) *
+            XMMatrixTranslation(lich.X, hover + rise, lich.Z);
+        placeBody(root);
+
+        const float flash = lich.HitFlash > 0.0f ? lich.HitFlash / 0.15f : 0.0f;
+        for (int e = 0; e < 2; ++e)
+        {
+            XMMATRIX eyeWorld =
+                XMMatrixScaling(0.060f, 0.046f, 0.040f) *
+                XMMatrixTranslation(-0.085f + 0.17f * (float)e, 2.02f, 0.22f) *
+                root;
+            RenderItem* eye = actor.Eyes[e];
+            eye->Visible = true;
+            StoreWorld(eye, eyeWorld);
+            eye->FxParams.x = 2.0f + 6.0f * flash;
+        }
+    }
+}
+
+void LitShapesApp::UpdateBossVisuals(float dt)
+{
+    const SurvivalGame::Boss boss = mGame.GetBossRender();
+    const bool active = boss.Active;
+
+    const bool chargeWarn = active &&
+        (boss.State == SurvivalGame::BossState::ChargeWindup ||
+         boss.State == SurvivalGame::BossState::Charge);
+    mBossTelegraph->Visible = chargeWarn;
+    if (chargeWarn)
+    {
+        constexpr float length = 12.0f;
+        const float dirX = boss.ChargeDirX;
+        const float dirZ = boss.ChargeDirZ;
+        const float yaw = std::atan2(dirX, dirZ);
+        StoreWorld(mBossTelegraph,
+                   XMMatrixScaling(2.6f, length, 1.0f) *
+                   XMMatrixRotationX(XM_PIDIV2) *
+                   XMMatrixRotationY(yaw) *
+                   XMMatrixTranslation(boss.X + dirX * (length * 0.5f), 0.030f,
+                                       boss.Z + dirZ * (length * 0.5f)));
+        const bool charging = boss.State == SurvivalGame::BossState::Charge;
+        mBossTelegraph->FxParams.x = charging ? 1.6f : 1.1f;
+        mBossTelegraph->FxParams.z = charging ? 1.0f
+            : Clampf(boss.StateTimer / SurvivalGame::BossChargeWindup, 0.0f, 1.0f);
+    }
+
+    if (mBossNovaTimer > 0.0f)
+    {
+        mBossNovaTimer = std::max(0.0f, mBossNovaTimer - dt);
+        const float progress = Clampf(1.0f - mBossNovaTimer / 0.80f, 0.0f, 1.0f);
+        const float radius = 2.0f +
+            progress * (SurvivalGame::BossNovaRadius - 2.0f);
+        mBossNovaRing->Visible = true;
+        StoreWorld(mBossNovaRing,
+                   XMMatrixScaling(radius * 2.0f, radius * 2.0f, 1.0f) *
+                   XMMatrixRotationX(XM_PIDIV2) *
+                   XMMatrixTranslation(mBossNovaX, 0.045f, mBossNovaZ));
+        mBossNovaRing->FxParams.x = 2.4f * (1.0f - progress);
+        mBossNovaRing->FxParams.z = progress;
+    }
+    else
+    {
+        mBossNovaRing->Visible = false;
+    }
+
+    auto hideActor = [&]()
+    {
+        for (RenderItem* item : mBossActor.Parts)
+            item->Visible = false;
+        for (int e = 0; e < 2; ++e)
+            mBossActor.Eyes[e]->Visible = false;
+    };
+
+    auto placeBody = [&](const XMMATRIX& root)
+    {
+        if (mUseBossModel)
+        {
+            for (RenderItem* item : mBossActor.Parts)
+            {
+                item->Visible = true;
+                StoreWorld(item, root);
+            }
+            return;
+        }
+
+        for (size_t p = 0; p < mBossActor.Parts.size(); ++p)
+        {
+            XMMATRIX local;
+            switch (p)
+            {
+            case 0:
+                local = XMMatrixScaling(2.20f, 2.40f, 1.10f) *
+                        XMMatrixTranslation(0.0f, 2.10f, 0.0f);
+                break;
+            case 1:
+                local = XMMatrixScaling(1.00f, 0.90f, 0.90f) *
+                        XMMatrixTranslation(0.0f, 3.80f, 0.0f);
+                break;
+            case 2:
+                local = XMMatrixScaling(1.30f, 0.50f, 0.90f) *
+                        XMMatrixTranslation(0.0f, 4.45f, 0.0f);
+                break;
+            case 3:
+                local = XMMatrixScaling(1.40f, 0.80f, 0.90f) *
+                        XMMatrixTranslation(0.0f, 0.70f, 0.0f);
+                break;
+            default:
+                local = XMMatrixScaling(0.45f, 0.45f, 0.45f) *
+                        XMMatrixTranslation(0.0f, 2.50f, 0.35f);
+                break;
+            }
+            mBossActor.Parts[p]->Visible = true;
+            StoreWorld(mBossActor.Parts[p], local * root);
+        }
+    };
+
+    if (!active)
+    {
+        if (mBossActor.DeathTimer <= 0.0f)
+        {
+            hideActor();
+            return;
+        }
+
+        mBossActor.DeathTimer = std::max(0.0f, mBossActor.DeathTimer - dt);
+        const float progress = 1.0f - mBossActor.DeathTimer;
+        const float sink = -4.0f * SmoothStep01(progress);
+
+        const XMMATRIX root =
+            XMMatrixRotationZ(0.25f * progress) *
+            XMMatrixRotationX(0.30f + 0.55f * progress) *
+            XMMatrixRotationY(mBossActor.DeathYaw) *
+            XMMatrixTranslation(mBossActor.DeathX, sink, mBossActor.DeathZ);
+        placeBody(root);
+        for (int e = 0; e < 2; ++e)
+            mBossActor.Eyes[e]->Visible = false;
+        return;
+    }
+
+    mBossActor.DeathTimer = 0.0f;
+
+    float deltaYaw = boss.Yaw - mBossActor.SmoothYaw;
+    while (deltaYaw > Pi)
+        deltaYaw -= TwoPi;
+    while (deltaYaw < -Pi)
+        deltaYaw += TwoPi;
+    mBossActor.SmoothYaw += deltaYaw *
+        (1.0f - std::exp(-6.0f * std::max(dt, 0.0f)));
+
+    const float spawnT = Clampf(boss.SpawnTimer / 1.2f, 0.0f, 1.0f);
+    const float rise = -3.4f * (1.0f - SmoothStep01(spawnT));
+    const float bob = 0.05f * std::sin(mVisualTime * 1.8f);
+    const float lean = boss.State == SurvivalGame::BossState::Charge ? 0.30f
+                      : (boss.State == SurvivalGame::BossState::ChargeWindup ? 0.16f
+                      : (boss.State == SurvivalGame::BossState::NovaWindup ? -0.10f : 0.04f));
+
+    const XMMATRIX root =
+        XMMatrixRotationX(lean) *
+        XMMatrixRotationY(mBossActor.SmoothYaw) *
+        XMMatrixTranslation(boss.X, rise + bob, boss.Z);
+
+    Material* core = boss.Phase >= 3 ? mMaterials["bossCore3"].get()
+                    : (boss.Phase == 2 ? mMaterials["bossCore2"].get()
+                                       : mMaterials["bossCore1"].get());
+    for (RenderItem* part : mBossCoreParts)
+        part->Mat = core;
+
+    placeBody(root);
+
+    const float flash = boss.HitFlash > 0.0f ? boss.HitFlash / 0.15f : 0.0f;
+    const float novaGlow = boss.State == SurvivalGame::BossState::NovaWindup ? 2.5f : 0.0f;
+    for (int e = 0; e < 2; ++e)
+    {
+        XMMATRIX eyeWorld =
+            XMMatrixScaling(0.16f, 0.09f, 0.07f) *
+            XMMatrixTranslation(-0.24f + 0.48f * (float)e, 3.82f, 0.42f) *
+            root;
+        RenderItem* eye = mBossActor.Eyes[e];
+        eye->Mat = core;
+        eye->Visible = true;
+        StoreWorld(eye, eyeWorld);
+        eye->FxParams.x = 2.5f + novaGlow + 6.0f * flash;
+    }
+}
+
+void LitShapesApp::UpdateHexVisuals()
+{
+    constexpr float totalLifetime = SurvivalGame::HexWarnTime + SurvivalGame::HexActiveTime;
+
+    for (int i = 0; i < SurvivalGame::MaxHexes; ++i)
+    {
+        const SurvivalGame::HexZone& hex = mGame.GetHex(i);
+        RenderItem* item = mHexItems[i];
+
+        item->Visible = hex.Active;
+        if (!hex.Active)
+            continue;
+
+        const float size = SurvivalGame::HexRadius * 2.0f;
+        StoreWorld(item,
+                   XMMatrixScaling(size, size, 1.0f) *
+                   XMMatrixRotationX(XM_PIDIV2) *
+                   XMMatrixTranslation(hex.X, 0.030f, hex.Z));
+
+        const bool warning = hex.Age < SurvivalGame::HexWarnTime;
+        item->FxParams.x = warning ? 0.90f : 1.30f;
+        item->FxParams.z = Clampf(hex.Age / totalLifetime, 0.0f, 1.0f);
+    }
+}
+
+void LitShapesApp::UpdatePickupVisuals()
+{
+    for (int i = 0; i < SurvivalGame::MaxPickups; ++i)
+    {
+        const SurvivalGame::Pickup pickup = mGame.GetPickup(i);
+        RenderItem* core = mPickupCores[i];
+        RenderItem* halo = mPickupHalos[i];
+
+        bool visible = pickup.Active;
+        if (visible && pickup.Age > SurvivalGame::PickupLifetime - 2.0f)
+        {
+            // Blink out during the last two seconds before it fades.
+            const float blink = std::fmod(pickup.Age * 6.0f, 1.0f);
+            visible = blink < 0.6f;
+        }
+
+        core->Visible = visible;
+        halo->Visible = visible;
+        if (!visible)
+            continue;
+
+        const float bob = 0.06f * std::sin(mVisualTime * 3.0f + (float)i * 1.3f);
+        StoreWorld(core,
+                   XMMatrixScaling(0.11f, 0.11f, 0.11f) *
+                   XMMatrixTranslation(pickup.X, 0.55f + bob, pickup.Z));
+        StoreWorld(halo,
+                   XMMatrixScaling(0.30f, 0.30f, 0.30f) *
+                   XMMatrixTranslation(pickup.X, 0.55f + bob, pickup.Z));
+
+        core->FxParams.x = 1.6f + 0.35f * std::sin(mVisualTime * 5.0f + (float)i);
+        halo->FxParams.x = 0.70f + 0.15f * std::sin(mVisualTime * 4.0f + (float)i);
+    }
+}
+
 void LitShapesApp::UpdateFireballVisuals()
 {
     for (int i = 0; i < SurvivalGame::MaxFireballs; ++i)
     {
-        const SurvivalGame::Fireball& fireball = mGame.GetFireball(i);
+        const SurvivalGame::Fireball fireball = mGame.GetFireballRender(i);
         RenderItem* core = mFireballCores[i];
         RenderItem* halo = mFireballHalos[i];
 
@@ -2228,6 +3967,23 @@ void LitShapesApp::UpdateFireballVisuals()
         halo->Visible = fireball.Active;
         if (!fireball.Active)
             continue;
+
+        // Lich ghost fire burns green, boss fire crimson; parried shots revert
+        // to the default soul-fire look.
+        Material* coreMat = mMaterials["fireCore"].get();
+        Material* haloMat = mMaterials["fireHalo"].get();
+        if (!fireball.Reflected && fireball.OwnerKind == 1)
+        {
+            coreMat = mMaterials["lichFire"].get();
+            haloMat = mMaterials["lichHalo"].get();
+        }
+        else if (!fireball.Reflected && fireball.OwnerKind == 2)
+        {
+            coreMat = mMaterials["bossFire"].get();
+            haloMat = mMaterials["bossHalo"].get();
+        }
+        core->Mat = coreMat;
+        halo->Mat = haloMat;
 
         XMMATRIX coreWorld =
             XMMatrixScaling(0.55f, 0.55f, 0.55f) *
@@ -2245,7 +4001,7 @@ void LitShapesApp::UpdateBoltVisuals()
 {
     for (int i = 0; i < SurvivalGame::MaxBolts; ++i)
     {
-        const SurvivalGame::Bolt& bolt = mGame.GetBolt(i);
+        const SurvivalGame::Bolt bolt = mGame.GetBoltRender(i);
         RenderItem* core = mBoltCores[i];
         RenderItem* halo = mBoltHalos[i];
 
@@ -2332,6 +4088,47 @@ void LitShapesApp::UpdateSlashVisual()
                XMMatrixTranslation(player.X, 0.040f, player.Z));
     mSlashArc->FxParams.x = 1.5f * (1.0f - 0.35f * progress);
     mSlashArc->FxParams.z = progress;
+}
+
+void LitShapesApp::UpdateDefenseVisuals()
+{
+    const SurvivalGame::Player player = mGame.GetPlayerRender();
+
+    if (mShieldArc != nullptr)
+    {
+        const bool blocking = mGame.IsBlocking();
+        mShieldArc->Visible = blocking;
+        if (blocking)
+        {
+            StoreWorld(mShieldArc,
+                       XMMatrixScaling(2.9f, 2.4f, 1.0f) *
+                       XMMatrixRotationY(player.Yaw) *
+                       XMMatrixTranslation(player.X, 1.15f, player.Z));
+            const float pulse = 0.85f + 0.15f * std::sin(mVisualTime * 16.0f);
+            mShieldArc->FxParams.x = pulse;
+            mShieldArc->FxParams.y = mGame.GetBlockCharge01();
+        }
+    }
+
+    if (mNovaRing != nullptr)
+    {
+        if (mNovaTimer > 0.0f)
+        {
+            const float progress = Clampf(1.0f - mNovaTimer / 0.70f, 0.0f, 1.0f);
+            const float radius = 3.0f + progress * (SurvivalGame::UltimateRadius - 3.0f);
+            mNovaRing->Visible = true;
+            StoreWorld(mNovaRing,
+                       XMMatrixScaling(radius * 2.0f, radius * 2.0f, 1.0f) *
+                       XMMatrixRotationX(XM_PIDIV2) *
+                       XMMatrixTranslation(player.X, 0.05f, player.Z));
+            mNovaRing->FxParams.x = 2.2f * (1.0f - progress);
+            mNovaRing->FxParams.z = progress;
+        }
+        else
+        {
+            mNovaRing->Visible = false;
+        }
+    }
 }
 
 void LitShapesApp::EmitBurst(float x, float z, int count, Material* material, float y)
@@ -2598,7 +4395,7 @@ void LitShapesApp::BuildSkullInstances()
 
     for (int i = 0; i < mGame.GetActiveEnemyCount(); ++i)
     {
-        const SurvivalGame::Enemy& enemy = mGame.GetEnemy(i);
+        const SurvivalGame::Enemy enemy = mGame.GetEnemyRender(i);
         if (!enemy.Active)
             continue;
 
@@ -2655,10 +4452,22 @@ void LitShapesApp::DrawSkullInstances(ID3D12GraphicsCommandList* cmdList)
     MeshGeometry* geo = mGeometries["skullGeo"].get();
     SubmeshGeometry& drawArgs = geo->DrawArgs["skull"];
 
+    // Instanced draws still need a valid object CB: the pixel shader reads the
+    // material-detail flags from it. The per-instance material comes from the
+    // instance buffer instead.
+    PerObjectCB constants = {};
+    constants.gWorld = MathHelper::Identity4x4();
+    constants.gTexTransform = MathHelper::Identity4x4();
+    constants.gMaterialIndex = 0;
+    constants.gMiscUint4 = XMUINT4(15, mProceduralMaterials ? 1u : 0u, 0, 0);
+    constants.gMiscFloat4 = XMFLOAT4(1.0f, 0.0f, 0.0f, 0.0f);
+    auto handle = mLinearAllocator->AllocateConstant(constants);
+
     cmdList->IASetVertexBuffers(0, 1, &geo->VertexBufferView());
     cmdList->IASetIndexBuffer(&geo->IndexBufferView());
     cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmdList->SetGraphicsRootConstantBufferView(GFX_ROOT_ARG_OBJECT_CBV, 0);
+    cmdList->SetGraphicsRootConstantBufferView(
+        GFX_ROOT_ARG_OBJECT_CBV, handle.GpuAddress());
     cmdList->DrawIndexedInstanced(
         drawArgs.IndexCount, (UINT)mSkullInstances.size(),
         drawArgs.StartIndexLocation, drawArgs.BaseVertexLocation, 0);
@@ -2675,7 +4484,8 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         const float alpha = Clampf(mScreenFlash / 0.35f, 0.0f, 1.0f) * 0.42f;
         ImGui::GetBackgroundDrawList()->AddRectFilled(
             ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize,
-            IM_COL32(150, 10, 8, (int)(alpha * 255.0f)));
+            IM_COL32((int)mScreenFlashColor.x, (int)mScreenFlashColor.y,
+                     (int)mScreenFlashColor.z, (int)(alpha * 255.0f)));
     }
 
     const SurvivalGame::RunState state = mGame.GetState();
@@ -2700,15 +4510,21 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Begin("##hud", nullptr, hudFlags);
         ImGui::TextColored(ImVec4(0.82f, 0.20f, 0.12f, 1.0f), "THE HOLLOW RING");
         ImGui::Text("MODE       %s", SurvivalGame::PresetName(mGame.GetDifficultyPreset()));
-        ImGui::Text("VITALITY   %d / %d", mGame.GetHealth(), SurvivalGame::MaxHealth);
+        ImGui::Text("SEED       %08X", mCurrentSeed);
+        ImGui::Text("VITALITY   %d / %d", mGame.GetHealth(), mGame.GetMaxHealth());
         ImGui::Text("TIME       %.1f", mGame.GetSurvivalTime());
         ImGui::Text("SCORE      %d", mGame.GetScore());
+        ImGui::Text("SHARDS     %d", mGame.GetShards());
         ImGui::Text("BEST       %d", CurrentBestScore());
         ImGui::Text("PYLONS     %d / %d", mGame.GetDestroyedPylonCount(),
                     mGame.GetPylonCount());
         ImGui::Text("KILLS      %d", mGame.GetKillCount());
         ImGui::Text("SKULLS     %d / %d", mGame.GetActiveEnemyCount(), SurvivalGame::MaxEnemies);
         ImGui::Text("RISEN      %d / %d", mGame.GetActiveZombieCount(), SurvivalGame::MaxZombies);
+        ImGui::Text("WARDENS    %d / %d", mGame.GetActiveWardenCount(), SurvivalGame::MaxWardens);
+        ImGui::Text("LICHES     %d / %d", mGame.GetActiveLichCount(), SurvivalGame::MaxLiches);
+        if (mGame.IsSlowedByHex())
+            ImGui::TextColored(ImVec4(0.72f, 0.40f, 1.0f, 1.0f), "CURSED");
         if (mGame.GetInvulnerableRemaining() > 0.0f)
             ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "VEIL");
         if (mGame.GetDashCharge01() >= 1.0f)
@@ -2727,6 +4543,43 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Text("SOULFIRE");
         ImGui::SameLine();
         ImGui::ProgressBar(mGame.GetBoltCooldown01(), ImVec2(110.0f, 8.0f), "");
+        ImGui::Text("GUARD");
+        ImGui::SameLine();
+        ImGui::ProgressBar(mGame.GetBlockCharge01(), ImVec2(110.0f, 8.0f), "");
+        if (mGame.GetSoulMeter01() >= 1.0f)
+            ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "SOUL NOVA READY (E)");
+        else
+        {
+            ImGui::Text("SOUL");
+            ImGui::SameLine();
+            ImGui::ProgressBar(mGame.GetSoulMeter01(), ImVec2(110.0f, 8.0f), "");
+        }
+        ImGui::End();
+    }
+
+    const SurvivalGame::GamePhase gamePhase = mGame.GetPhase();
+    if (state == SurvivalGame::RunState::Playing &&
+        (gamePhase == SurvivalGame::GamePhase::BossIntro ||
+         gamePhase == SurvivalGame::GamePhase::BossFight) &&
+        mGame.GetBoss().MaxHealth > 0)
+    {
+        const SurvivalGame::Boss& boss = mGame.GetBoss();
+        const float ratio = boss.MaxHealth > 0
+            ? Clampf((float)boss.Health / (float)boss.MaxHealth, 0.0f, 1.0f)
+            : 0.0f;
+
+        ImGui::SetNextWindowPos(ImVec2(uiWidth * 0.5f, 22.0f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowBgAlpha(0.55f);
+        ImGui::Begin("##bossbar", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.45f, 1.0f), "THE HOLLOW KING");
+        ImGui::ProgressBar(ratio, ImVec2(460.0f, 14.0f), "");
+        ImGui::Text("PHASE %d / 3", boss.Phase);
         ImGui::End();
     }
 
@@ -2794,6 +4647,32 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
                                       IM_COL32(240, 150, 55, 220));
         }
 
+        for (int i = 0; i < mGame.GetActiveWardenCount(); ++i)
+        {
+            const SurvivalGame::Warden& warden = mGame.GetWarden(i);
+            if (!warden.Active)
+                continue;
+            drawList->AddCircleFilled(mapPos(warden.X, warden.Z), 3.8f,
+                                      IM_COL32(225, 95, 45, 235));
+        }
+
+        for (int i = 0; i < mGame.GetActiveLichCount(); ++i)
+        {
+            const SurvivalGame::Lich& lich = mGame.GetLich(i);
+            if (!lich.Active)
+                continue;
+            drawList->AddCircleFilled(mapPos(lich.X, lich.Z), 3.4f,
+                                      IM_COL32(120, 235, 130, 235));
+        }
+
+        if (mGame.IsBossActive())
+        {
+            const SurvivalGame::Boss& boss = mGame.GetBoss();
+            const ImVec2 bossPos = mapPos(boss.X, boss.Z);
+            drawList->AddCircleFilled(bossPos, 5.0f, IM_COL32(235, 90, 255, 255));
+            drawList->AddCircle(bossPos, 7.5f, IM_COL32(255, 220, 255, 200), 16, 1.2f);
+        }
+
         drawList->AddCircleFilled(playerPos, 3.2f, IM_COL32(245, 245, 240, 255));
         drawList->AddCircle(playerPos, 5.0f, IM_COL32(245, 245, 240, 120), 12, 0.8f);
 
@@ -2804,6 +4683,60 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
         ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+    if (state == SurvivalGame::RunState::Playing &&
+        mGame.GetPhase() == SurvivalGame::GamePhase::Choosing)
+    {
+        ImGui::SetNextWindowPos(screenCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.92f);
+        ImGui::Begin("##shop", nullptr, overlayFlags);
+        ImGui::TextColored(ImVec4(0.72f, 0.45f, 1.0f, 1.0f), "RITUAL SPOILS");
+        ImGui::Separator();
+        ImGui::Text("The broken pylon releases its hoard.");
+        ImGui::Text("SHARDS  %d", mGame.GetShards());
+        ImGui::Spacing();
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const SurvivalGame::UpgradeOffer& offer = mGame.GetUpgradeOffer(i);
+            if (!offer.Valid)
+            {
+                ImGui::TextDisabled("-");
+                continue;
+            }
+
+            const int level = mGame.GetUpgradeLevel(offer.Kind);
+            const int cost = mGame.GetUpgradeCost(i);
+            ImGui::Text("%d. %s   Lv %d", i + 1,
+                        SurvivalGame::UpgradeName(offer.Kind), level);
+            ImGui::TextDisabled("   %s", SurvivalGame::UpgradeDescription(offer.Kind));
+
+            const bool affordable = mGame.GetShards() >= cost;
+            if (!affordable)
+                ImGui::BeginDisabled();
+            const std::string label = "BUY (" + std::to_string(i + 1) + ")   " +
+                std::to_string(cost) + " SHARDS##buy" + std::to_string(i);
+            if (ImGui::Button(label.c_str(), ImVec2(320.0f, 30.0f)))
+            {
+                if (mGame.TryBuyUpgrade(i))
+                    mAudio.PlayBlock(0.0f);
+            }
+            if (!affordable)
+                ImGui::EndDisabled();
+            ImGui::Spacing();
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Space / Enter continues. Upgrades last until the run ends.");
+        if (ImGui::Button("CONTINUE  (SPACE)", ImVec2(320.0f, 38.0f)))
+        {
+            mGame.ContinueShopping();
+            SetMouseLookEnabled(true);
+            mAudio.PlayPerfectBlock(0.0f);
+        }
+
+        ImGui::End();
+    }
 
     if (state == SurvivalGame::RunState::Ready)
     {
@@ -2841,6 +4774,7 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Spacing();
         ImGui::Text("WASD   MOVE        SHIFT  DASH");
         ImGui::Text("J/LMB  SWING       K/RMB  SOULFIRE");
+        ImGui::Text("Q/MMB  GUARD       E      SOUL NOVA");
         ImGui::Text("MOUSE  LOOK        ESC/P  PAUSE");
         ImGui::Text("F1     DEBUG");
         ImGui::End();
@@ -2858,13 +4792,27 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Text("PYLONS %d / %d    KILLS %d",
                     mGame.GetDestroyedPylonCount(), mGame.GetPylonCount(),
                     mGame.GetKillCount());
+        ImGui::Text("SEED %08X", mCurrentSeed);
         ImGui::Text("The ring waits.");
         ImGui::Text("Press ESC / P / SPACE to resume.");
+        ImGui::Spacing();
+        ImGui::TextDisabled("SETTINGS");
+        ImGui::SliderFloat("Sensitivity##pause", &mMouseSensitivity, 0.2f, 2.5f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        if (ImGui::Checkbox("Invert Y##pause", &mInvertY))
+            SaveSettings();
+        if (ImGui::Checkbox("Bloom##pause", &mBloomEnabled))
+            SaveSettings();
+        if (ImGui::Checkbox("Shadows##pause", &mShadowsEnabled))
+            SaveSettings();
         ImGui::Spacing();
         if (ImGui::Button("RESUME", ImVec2(190.0f, 36.0f)))
             ResumeGame();
         if (ImGui::Button("RESTART  (R)", ImVec2(190.0f, 36.0f)))
-            RestartGame();
+            RestartGame(false);
+        if (ImGui::Button("RETRY SAME SEED  (T)", ImVec2(190.0f, 30.0f)))
+            RestartGame(true);
         if (ImGui::Button("CHANGE FATE  (M)", ImVec2(190.0f, 30.0f)))
             ReturnToMenu();
         if (ImGui::Button("QUIT", ImVec2(190.0f, 36.0f)))
@@ -2885,11 +4833,14 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Text("KILLS      %d", mGame.GetKillCount());
         ImGui::Text("SCORE      %d", mGame.GetScore());
         ImGui::Text("BEST       %d", CurrentBestScore());
+        ImGui::Text("SEED       %08X", mCurrentSeed);
         if (mGame.IsNewBestScore())
             ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.22f, 1.0f), "NEW RITUAL RECORD");
         ImGui::Spacing();
         if (ImGui::Button("RESTART  (R / SPACE)", ImVec2(190.0f, 40.0f)))
-            RestartGame();
+            RestartGame(false);
+        if (ImGui::Button("RETRY SAME SEED  (T)", ImVec2(190.0f, 30.0f)))
+            RestartGame(true);
         if (ImGui::Button("CHANGE FATE  (M)", ImVec2(190.0f, 30.0f)))
             ReturnToMenu();
         if (ImGui::Button("QUIT", ImVec2(190.0f, 32.0f)))
@@ -2909,11 +4860,14 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Text("SCORE      %d", mGame.GetScore());
         if (CurrentBestTime() > 0.0f)
             ImGui::Text("BEST CLEAR %.1f s", CurrentBestTime());
+        ImGui::Text("SEED       %08X", mCurrentSeed);
         if (mVictoryNewBest)
             ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.22f, 1.0f), "NEW BEST");
         ImGui::Spacing();
         if (ImGui::Button("RESTART  (SPACE / R)", ImVec2(210.0f, 40.0f)))
-            RestartGame();
+            RestartGame(false);
+        if (ImGui::Button("RETRY SAME SEED  (T)", ImVec2(210.0f, 30.0f)))
+            RestartGame(true);
         if (ImGui::Button("CHANGE FATE  (M)", ImVec2(210.0f, 30.0f)))
             ReturnToMenu();
         if (ImGui::Button("QUIT", ImVec2(210.0f, 32.0f)))
@@ -2972,6 +4926,53 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
             ImGui::Text("R%d %-9s d=%4.1f cd=%4.2f", i,
                         ZombiePhaseName(zombie.Phase), dist, zombie.HitCooldown);
         }
+        for (int i = 0; i < mGame.GetActiveWardenCount(); ++i)
+        {
+            const SurvivalGame::Warden& warden = mGame.GetWarden(i);
+            const float dx = warden.X - mGame.GetPlayer().X;
+            const float dz = warden.Z - mGame.GetPlayer().Z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            ImGui::Text("W%d %-9s d=%4.1f hp=%d", i,
+                        WardenPhaseName(warden.Phase), dist, warden.Health);
+        }
+        for (int i = 0; i < mGame.GetActiveLichCount(); ++i)
+        {
+            const SurvivalGame::Lich& lich = mGame.GetLich(i);
+            const float dx = lich.X - mGame.GetPlayer().X;
+            const float dz = lich.Z - mGame.GetPlayer().Z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            ImGui::Text("L%d %-9s d=%4.1f hp=%d hex=%.1f", i,
+                        lich.Phase == SurvivalGame::LichPhase::Spawning ? "Spawning" : "Hover",
+                        dist, lich.Health, lich.HexCooldown);
+        }
+        ImGui::Text("CURSED     %s", mGame.IsSlowedByHex() ? "yes" : "no");
+        ImGui::End();
+
+        ImGui::SetNextWindowPos(ImVec2(uiWidth - 340.0f, 420.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.60f);
+        ImGui::Begin("Render (F1)", nullptr,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings);
+        ImGui::SliderFloat("Mouse Sensitivity", &mMouseSensitivity, 0.2f, 2.5f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        if (ImGui::Checkbox("Invert Y", &mInvertY))
+            SaveSettings();
+        if (ImGui::Checkbox("Bloom", &mBloomEnabled))
+            SaveSettings();
+        if (ImGui::Checkbox("Sun/Moon Shadows", &mShadowsEnabled))
+            SaveSettings();
+        ImGui::Checkbox("Shadow Map View", &mDebugShadowMap);
+        if (ImGui::Checkbox("Procedural Materials", &mProceduralMaterials))
+            SaveSettings();
+        ImGui::SliderFloat("Bloom Intensity", &mBloomIntensity, 0.0f, 2.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        ImGui::SliderFloat("Bloom Threshold", &mBloomThreshold, 0.0f, 3.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        ImGui::SliderFloat("Exposure", &mExposure, 0.2f, 2.5f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
         ImGui::End();
     }
 
@@ -3043,9 +5044,11 @@ void LitShapesApp::OnMouseMove(WPARAM btnState, int x, int y)
 
     if (dx != 0 || dy != 0)
     {
-        mCameraYaw += (float)dx * 0.0030f;
-        mCameraPitch = Clampf(mCameraPitch + (float)dy * 0.0025f,
-                              XMConvertToRadians(6.0f), XMConvertToRadians(60.0f));
+        mCameraYaw += (float)dx * 0.0030f * mMouseSensitivity;
+        const float pitchSign = mInvertY ? -1.0f : 1.0f;
+        mCameraPitch = Clampf(
+            mCameraPitch + (float)dy * 0.0025f * mMouseSensitivity * pitchSign,
+            XMConvertToRadians(6.0f), XMConvertToRadians(60.0f));
     }
 
     POINT screenCenter = center;
@@ -3060,7 +5063,10 @@ void LitShapesApp::StartGame()
 
     // Rebuild the run with the preset chosen in the start menu (the initial
     // ResetRun at boot only used the default).
+    mCurrentSeed = GenerateRunSeed();
     mGame.SetDifficultyPreset(mSelectedPreset);
+    mGame.SetSeed(mCurrentSeed);
+    RepositionPylons(mCurrentSeed);
     mGame.ResetRun();
     mGame.StartRun();
     mAudio.ResetTransientSounds();
@@ -3074,14 +5080,22 @@ void LitShapesApp::StartGame()
     mTrailBoltCursor = 0;
     mSwingTimer = 0.0f;
     mSmoothPlayerYaw = 0.0f;
+    mNovaTimer = 0.0f;
     ResetPlayerAnimation();
     mVictoryNewBest = false;
     mMeleeWasDown = d3dUtil::IsKeyDown('J') || d3dUtil::IsKeyDown(VK_LBUTTON);
     mBoltWasDown = d3dUtil::IsKeyDown('K') || d3dUtil::IsKeyDown(VK_RBUTTON);
+    mUltimateWasDown = d3dUtil::IsKeyDown('E');
     for (float& flash : mPylonFlash)
         flash = 0.0f;
     for (ZombieActor& actor : mZombieActors)
         actor.DeathTimer = 0.0f;
+    for (ModelActor& actor : mWardenActors)
+        actor.DeathTimer = 0.0f;
+    for (ModelActor& actor : mLichActors)
+        actor.DeathTimer = 0.0f;
+    mBossActor.DeathTimer = 0.0f;
+    mBossNovaTimer = 0.0f;
     for (auto& particle : mTrailParticles)
         particle.Age = particle.Lifetime;
     for (RenderItem* item : mTrailItems)
@@ -3095,14 +5109,19 @@ void LitShapesApp::StartGame()
     SetMouseLookEnabled(true);
 }
 
-void LitShapesApp::RestartGame()
+void LitShapesApp::RestartGame(bool sameSeed)
 {
     if (mGame.GetState() != SurvivalGame::RunState::Paused &&
         mGame.GetState() != SurvivalGame::RunState::GameOver &&
         mGame.GetState() != SurvivalGame::RunState::Victory)
         return;
 
+    if (!sameSeed)
+        mCurrentSeed = GenerateRunSeed();
+
     CommitBestScore();
+    mGame.SetSeed(mCurrentSeed);
+    RepositionPylons(mCurrentSeed);
     mGame.RestartRun();
     mAudio.ResetTransientSounds();
     mAudio.SetPaused(false);
@@ -3115,14 +5134,22 @@ void LitShapesApp::RestartGame()
     mTrailBoltCursor = 0;
     mSwingTimer = 0.0f;
     mSmoothPlayerYaw = 0.0f;
+    mNovaTimer = 0.0f;
     ResetPlayerAnimation();
     mVictoryNewBest = false;
     mMeleeWasDown = d3dUtil::IsKeyDown('J') || d3dUtil::IsKeyDown(VK_LBUTTON);
     mBoltWasDown = d3dUtil::IsKeyDown('K') || d3dUtil::IsKeyDown(VK_RBUTTON);
+    mUltimateWasDown = d3dUtil::IsKeyDown('E');
     for (float& flash : mPylonFlash)
         flash = 0.0f;
     for (ZombieActor& actor : mZombieActors)
         actor.DeathTimer = 0.0f;
+    for (ModelActor& actor : mWardenActors)
+        actor.DeathTimer = 0.0f;
+    for (ModelActor& actor : mLichActors)
+        actor.DeathTimer = 0.0f;
+    mBossActor.DeathTimer = 0.0f;
+    mBossNovaTimer = 0.0f;
     for (auto& particle : mTrailParticles)
         particle.Age = particle.Lifetime;
     for (RenderItem* item : mTrailItems)
@@ -3156,6 +5183,7 @@ void LitShapesApp::ReturnToMenu()
     mFovKick = 0.0f;
     mSwingTimer = 0.0f;
     mSmoothPlayerYaw = 0.0f;
+    mNovaTimer = 0.0f;
     ResetPlayerAnimation();
     for (auto& particle : mTrailParticles)
         particle.Age = particle.Lifetime;
@@ -3186,7 +5214,8 @@ void LitShapesApp::ResumeGame()
 
     mGame.SetPaused(false);
     mAudio.SetPaused(false);
-    SetMouseLookEnabled(true);
+    // A shop paused mid-choice keeps the cursor free.
+    SetMouseLookEnabled(mGame.GetPhase() != SurvivalGame::GamePhase::Choosing);
 }
 
 void LitShapesApp::TogglePause()
@@ -3204,8 +5233,29 @@ void LitShapesApp::PollHotkeys()
     const bool spaceDown = d3dUtil::IsKeyDown(VK_SPACE);
     const bool rDown = d3dUtil::IsKeyDown('R');
     const bool pDown = d3dUtil::IsKeyDown('P');
+    const bool tDown = d3dUtil::IsKeyDown('T');
+    const bool digit1Down = d3dUtil::IsKeyDown('1');
+    const bool digit2Down = d3dUtil::IsKeyDown('2');
+    const bool digit3Down = d3dUtil::IsKeyDown('3');
 
-    if (spaceDown && !mSpaceWasDown)
+    // Pylon shop hotkeys: 1/2/3 buy, Space/Enter continues.
+    if (mGame.GetState() == SurvivalGame::RunState::Playing &&
+        mGame.GetPhase() == SurvivalGame::GamePhase::Choosing)
+    {
+        if (digit1Down && !mDigit1WasDown && mGame.TryBuyUpgrade(0))
+            mAudio.PlayBlock(0.0f);
+        if (digit2Down && !mDigit2WasDown && mGame.TryBuyUpgrade(1))
+            mAudio.PlayBlock(0.0f);
+        if (digit3Down && !mDigit3WasDown && mGame.TryBuyUpgrade(2))
+            mAudio.PlayBlock(0.0f);
+        if (spaceDown && !mSpaceWasDown)
+        {
+            mGame.ContinueShopping();
+            SetMouseLookEnabled(true);
+            mAudio.PlayPerfectBlock(0.0f);
+        }
+    }
+    else if (spaceDown && !mSpaceWasDown)
     {
         if (mGame.GetState() == SurvivalGame::RunState::Ready)
             StartGame();
@@ -3222,6 +5272,14 @@ void LitShapesApp::PollHotkeys()
          mGame.GetState() == SurvivalGame::RunState::Victory))
     {
         RestartGame();
+    }
+
+    if (tDown && !mTWasDown &&
+        (mGame.GetState() == SurvivalGame::RunState::GameOver ||
+         mGame.GetState() == SurvivalGame::RunState::Paused ||
+         mGame.GetState() == SurvivalGame::RunState::Victory))
+    {
+        RestartGame(true);
     }
 
     if (pDown && !mPWasDown)
@@ -3260,6 +5318,10 @@ void LitShapesApp::PollHotkeys()
     mSpaceWasDown = spaceDown;
     mRWasDown = rDown;
     mPWasDown = pDown;
+    mTWasDown = tDown;
+    mDigit1WasDown = digit1Down;
+    mDigit2WasDown = digit2Down;
+    mDigit3WasDown = digit3Down;
     mLeftWasDown = leftDown;
     mRightWasDown = rightDown;
     mMWasDown = mDown;
@@ -3331,6 +5393,7 @@ void LitShapesApp::ProcessGameEvents()
             break;
 
         case SurvivalGame::EventType::PlayerHit:
+            mScreenFlashColor = XMFLOAT3(150.0f, 10.0f, 8.0f);
             mScreenFlash = 0.35f;
             AddCameraShake(0.45f, 0.30f);
             mAudio.PlayPlayerHit();
@@ -3450,6 +5513,220 @@ void LitShapesApp::ProcessGameEvents()
         case SurvivalGame::EventType::ChargeCancelled:
             mAudio.StopAllCharges();
             break;
+
+        case SurvivalGame::EventType::BlockStarted:
+            break;
+
+        case SurvivalGame::EventType::BlockSuccess:
+            mScreenFlashColor = XMFLOAT3(55.0f, 185.0f, 235.0f);
+            mScreenFlash = 0.16f;
+            AddCameraShake(0.14f, 0.06f);
+            EmitBurst(event.X, event.Z, 8, mMaterials["soulTrail"].get(), 1.1f);
+            mAudio.PlayBlock(0.0f);
+            break;
+
+        case SurvivalGame::EventType::PerfectBlock:
+            mScreenFlashColor = XMFLOAT3(90.0f, 220.0f, 255.0f);
+            mScreenFlash = 0.30f;
+            AddCameraShake(0.28f, 0.16f);
+            EmitBurst(event.X, event.Z, 18, mMaterials["eyeGlow"].get(), 1.2f);
+            mAudio.PlayPerfectBlock(0.0f);
+            break;
+
+        case SurvivalGame::EventType::FireballReflected:
+            EmitBurst(event.X, event.Z, 6, mMaterials["soulTrail"].get(), 1.0f);
+            mAudio.PlayReflect(0.0f);
+            break;
+
+        case SurvivalGame::EventType::UltimateCast:
+            mNovaTimer = 0.70f;
+            mScreenFlashColor = XMFLOAT3(40.0f, 160.0f, 220.0f);
+            mScreenFlash = 0.40f;
+            AddCameraShake(0.70f, 0.45f);
+            mFovKick = 10.0f;
+            EmitBurst(event.X, event.Z, 28, mMaterials["soulTrail"].get(), 1.3f);
+            mAudio.PlayUltimate();
+            break;
+
+        case SurvivalGame::EventType::UltimateHit:
+            AddCameraShake(0.30f, 0.16f);
+            break;
+
+        case SurvivalGame::EventType::WardenSpawned:
+            if (event.EnemyIndex >= 0 && event.EnemyIndex < SurvivalGame::MaxWardens)
+            {
+                ModelActor& actor = mWardenActors[(size_t)event.EnemyIndex];
+                actor.DeathTimer = 0.0f;
+                actor.SmoothYaw = mGame.GetWarden(event.EnemyIndex).Yaw;
+            }
+            EmitBurst(event.X, event.Z, 12, mMaterials["enemyBone"].get(), 0.8f);
+            mAudio.PlayZombieGroan(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::WardenWindup:
+            mAudio.PlayZombieGroan(positionPan(event.X, event.Z));
+            AddCameraShake(0.15f, 0.06f);
+            break;
+
+        case SurvivalGame::EventType::WardenCharge:
+            // Reuse the dash whoosh until M10-2 adds a dedicated charge sound.
+            mAudio.PlayDash();
+            AddCameraShake(0.20f, 0.10f);
+            break;
+
+        case SurvivalGame::EventType::WardenHit:
+            EmitBurst(event.X, event.Z, 14, mMaterials["enemyBone"].get(), 0.9f);
+            AddCameraShake(0.35f, 0.20f);
+            mAudio.PlayMeleeHit();
+            break;
+
+        case SurvivalGame::EventType::WardenKilled:
+            if (event.EnemyIndex >= 0 && event.EnemyIndex < SurvivalGame::MaxWardens)
+            {
+                ModelActor& actor = mWardenActors[(size_t)event.EnemyIndex];
+                actor.DeathTimer = 1.0f;
+                actor.DeathX = event.X;
+                actor.DeathZ = event.Z;
+                actor.DeathYaw = actor.SmoothYaw;
+            }
+            EmitBurst(event.X, event.Z, 20, mMaterials["enemyBone"].get(), 1.1f);
+            mAudio.PlayEnemyDeath(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::LichSpawned:
+            if (event.EnemyIndex >= 0 && event.EnemyIndex < SurvivalGame::MaxLiches)
+            {
+                ModelActor& actor = mLichActors[(size_t)event.EnemyIndex];
+                actor.DeathTimer = 0.0f;
+                actor.SmoothYaw = mGame.GetLich(event.EnemyIndex).Yaw;
+            }
+            EmitBurst(event.X, event.Z, 12, mMaterials["soulTrail"].get(), 0.9f);
+            mAudio.PlayZombieGroan(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::LichCast:
+            EmitBurst(event.X, event.Z, 10, mMaterials["hexZone"].get(), 1.6f);
+            mAudio.PlayPylonHit(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::HexSpawned:
+            EmitBurst(event.X, event.Z, 8, mMaterials["hexZone"].get(), 0.4f);
+            break;
+
+        case SurvivalGame::EventType::HexExpired:
+            EmitBurst(event.X, event.Z, 4, mMaterials["hexZone"].get(), 0.3f);
+            break;
+
+        case SurvivalGame::EventType::LichBoltFired:
+            mAudio.PlayFireball(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::LichKilled:
+            if (event.EnemyIndex >= 0 && event.EnemyIndex < SurvivalGame::MaxLiches)
+            {
+                ModelActor& actor = mLichActors[(size_t)event.EnemyIndex];
+                actor.DeathTimer = 1.0f;
+                actor.DeathX = event.X;
+                actor.DeathZ = event.Z;
+                actor.DeathYaw = actor.SmoothYaw;
+            }
+            EmitBurst(event.X, event.Z, 18, mMaterials["eyeGlow"].get(), 1.0f);
+            mAudio.PlayEnemyDeath(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::PickupCollected:
+            EmitBurst(event.X, event.Z, 4, mMaterials["soulTrail"].get(), 0.7f);
+            break;
+
+        case SurvivalGame::EventType::PickupExpired:
+            break;
+
+        case SurvivalGame::EventType::UpgradeOffered:
+            mAudio.PlayPerfectBlock(0.0f);
+            break;
+
+        case SurvivalGame::EventType::UpgradePurchased:
+            mAudio.PlayBlock(0.0f);
+            break;
+
+        case SurvivalGame::EventType::UpgradeSkipped:
+            break;
+
+        case SurvivalGame::EventType::BossIntro:
+            mAudio.StopAllCharges();
+            mScreenFlashColor = XMFLOAT3(110.0f, 30.0f, 150.0f);
+            mScreenFlash = 0.60f;
+            AddCameraShake(0.90f, 0.60f);
+            mAudio.PlayPylonBreak(0.0f);
+            break;
+
+        case SurvivalGame::EventType::BossSpawned:
+            EmitBurst(event.X, event.Z, 40, mMaterials["eyeGlow"].get(), 1.4f);
+            mScreenFlashColor = XMFLOAT3(180.0f, 30.0f, 40.0f);
+            mScreenFlash = 0.50f;
+            AddCameraShake(1.00f, 0.70f);
+            mAudio.PlayPylonBreak(0.0f);
+            break;
+
+        case SurvivalGame::EventType::BossPhaseChanged:
+            mScreenFlash = 0.30f;
+            mScreenFlashColor = event.EnemyIndex >= 3
+                ? XMFLOAT3(120.0f, 190.0f, 255.0f)
+                : (event.EnemyIndex == 2 ? XMFLOAT3(170.0f, 60.0f, 255.0f)
+                                         : XMFLOAT3(200.0f, 40.0f, 50.0f));
+            AddCameraShake(0.50f, 0.30f);
+            mAudio.PlayPylonHit(0.0f);
+            break;
+
+        case SurvivalGame::EventType::BossAttack:
+            switch (event.EnemyIndex)
+            {
+            case 0:
+            case 1:
+                mAudio.PlayFireball(0.0f);
+                break;
+            case 2:
+                mAudio.PlayZombieGroan(0.0f);
+                break;
+            case 3:
+                mAudio.PlayPylonHit(0.0f);
+                break;
+            case 4:
+                mAudio.PlayZombieGroan(0.0f);
+                AddCameraShake(0.40f, 0.20f);
+                break;
+            default:
+                mAudio.PlayPylonHit(0.0f);
+                AddCameraShake(0.30f, 0.15f);
+                break;
+            }
+            break;
+
+        case SurvivalGame::EventType::BossNova:
+            mBossNovaTimer = 0.80f;
+            mBossNovaX = event.X;
+            mBossNovaZ = event.Z;
+            EmitBurst(event.X, event.Z, 30, mMaterials["bossCore2"].get(), 1.2f);
+            mScreenFlashColor = XMFLOAT3(160.0f, 70.0f, 255.0f);
+            mScreenFlash = 0.45f;
+            AddCameraShake(0.80f, 0.50f);
+            mAudio.PlayUltimate();
+            break;
+
+        case SurvivalGame::EventType::BossDefeated:
+            mBossActor.DeathTimer = 1.6f;
+            mBossActor.DeathX = event.X;
+            mBossActor.DeathZ = event.Z;
+            mBossActor.DeathYaw = mBossActor.SmoothYaw;
+            mBossNovaTimer = 0.80f;
+            mBossNovaX = event.X;
+            mBossNovaZ = event.Z;
+            EmitBurst(event.X, event.Z, 50, mMaterials["eyeGlow"].get(), 1.5f);
+            mScreenFlashColor = XMFLOAT3(200.0f, 200.0f, 255.0f);
+            mScreenFlash = 0.70f;
+            AddCameraShake(1.20f, 0.80f);
+            mAudio.PlayPylonBreak(0.0f);
+            break;
         }
     }
 }
@@ -3486,42 +5763,122 @@ float LitShapesApp::GetZombiePan(const SurvivalGame::Zombie& zombie) const
     return Clampf((dx * rightX + dz * rightZ) * 0.85f, -1.0f, 1.0f);
 }
 
-void LitShapesApp::LoadBestScore()
+void LitShapesApp::LoadSettings()
 {
-    std::ifstream fin("best_score.txt");
-    std::vector<int> values;
-    int value = 0;
-    while (fin >> value)
-        values.push_back(value);
-
-    if (values.empty())
+    std::ifstream fin("settings.txt");
+    if (!fin)
         return;
 
-    if (values.size() >= 6)
+    std::string line;
+    std::getline(fin, line);
+    if (line != "v1")
+        return;
+
+    while (std::getline(fin, line))
     {
-        // New format: score0 time0 score1 time1 score2 time2.
-        for (int i = 0; i < 3; ++i)
+        std::istringstream iss(line);
+        std::string key;
+        iss >> key;
+        if (key == "sensitivity")
         {
-            mBestScores[i] = std::max(0, values[(size_t)(i * 2)]);
-            mBestTimes[i] = std::max(0, values[(size_t)(i * 2 + 1)]);
+            iss >> mMouseSensitivity;
+        }
+        else if (key == "invertY")
+        {
+            int value = 0;
+            iss >> value;
+            mInvertY = value != 0;
+        }
+        else if (key == "bloom")
+        {
+            int value = 1;
+            iss >> value;
+            mBloomEnabled = value != 0;
+        }
+        else if (key == "bloomIntensity")
+        {
+            iss >> mBloomIntensity;
+        }
+        else if (key == "bloomThreshold")
+        {
+            iss >> mBloomThreshold;
+        }
+        else if (key == "exposure")
+        {
+            iss >> mExposure;
+        }
+        else if (key == "shadows")
+        {
+            int value = 1;
+            iss >> value;
+            mShadowsEnabled = value != 0;
+        }
+        else if (key == "materials")
+        {
+            int value = 1;
+            iss >> value;
+            mProceduralMaterials = value != 0;
         }
     }
-    else if (values.size() >= 3)
+
+    mMouseSensitivity = Clampf(mMouseSensitivity, 0.2f, 2.5f);
+    mBloomIntensity = Clampf(mBloomIntensity, 0.0f, 2.0f);
+    mBloomThreshold = Clampf(mBloomThreshold, 0.0f, 3.0f);
+    mExposure = Clampf(mExposure, 0.2f, 2.5f);
+}
+
+void LitShapesApp::SaveSettings()
+{
+    std::ofstream fout("settings.txt", std::ios::trunc);
+    if (!fout)
+        return;
+
+    fout << "v1\n";
+    fout << "sensitivity " << mMouseSensitivity << "\n";
+    fout << "invertY " << (mInvertY ? 1 : 0) << "\n";
+    fout << "bloom " << (mBloomEnabled ? 1 : 0) << "\n";
+    fout << "bloomIntensity " << mBloomIntensity << "\n";
+    fout << "bloomThreshold " << mBloomThreshold << "\n";
+    fout << "exposure " << mExposure << "\n";
+    fout << "shadows " << (mShadowsEnabled ? 1 : 0) << "\n";
+    fout << "materials " << (mProceduralMaterials ? 1 : 0) << "\n";
+}
+
+void LitShapesApp::LoadBestScore()
+{
+    constexpr const char* RecordVersion = "v2";
+    auto resetRecords = [this]()
     {
-        // Legacy three-score file: migrate the scores, no clear times yet.
         for (int i = 0; i < 3; ++i)
         {
-            mBestScores[i] = std::max(0, values[(size_t)i]);
+            mBestScores[i] = 0;
             mBestTimes[i] = 0;
         }
-    }
-    else
+    };
+
+    std::ifstream fin("best_score.txt");
+    std::string header;
+    if (!fin || !std::getline(fin, header) || header != RecordVersion)
     {
-        // Legacy single-value file: keep it as the standard-difficulty record.
-        mBestScores[0] = 0;
-        mBestScores[1] = std::max(0, values[0]);
-        mBestScores[2] = 0;
-        mBestTimes[0] = mBestTimes[1] = mBestTimes[2] = 0;
+        // Old (unversioned) records are invalid under the new score rules.
+        resetRecords();
+        SaveBestScore();
+        return;
+    }
+
+    int values[6] = {};
+    if (!(fin >> values[0] >> values[1] >> values[2]
+              >> values[3] >> values[4] >> values[5]))
+    {
+        resetRecords();
+        SaveBestScore();
+        return;
+    }
+
+    for (int i = 0; i < 3; ++i)
+    {
+        mBestScores[i] = std::max(0, values[i * 2]);
+        mBestTimes[i] = std::max(0, values[i * 2 + 1]);
     }
 }
 
@@ -3530,9 +5887,10 @@ void LitShapesApp::SaveBestScore()
     std::ofstream fout("best_score.txt", std::ios::trunc);
     if (fout)
     {
-        fout << mBestScores[0] << ' ' << mBestTimes[0] << ' '
+        fout << "v2\n"
+             << mBestScores[0] << ' ' << mBestTimes[0] << ' '
              << mBestScores[1] << ' ' << mBestTimes[1] << ' '
-             << mBestScores[2] << ' ' << mBestTimes[2];
+             << mBestScores[2] << ' ' << mBestTimes[2] << '\n';
     }
 }
 

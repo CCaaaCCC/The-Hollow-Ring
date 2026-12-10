@@ -58,9 +58,9 @@ struct PropSet
     std::vector<Material*> Mats;
 };
 
-// Per-enemy render bundle for the risen: colour-grouped body parts, two glowing
+// Per-enemy render bundle for a colour-grouped model: body parts, two glowing
 // eyes and a smoothed facing angle.
-struct ZombieActor
+struct ModelActor
 {
     std::vector<RenderItem*> Parts;
     RenderItem* Eyes[2] = {};
@@ -71,11 +71,17 @@ struct ZombieActor
     float DeathYaw = 0.0f;
 };
 
+using ZombieActor = ModelActor;
+
 // One ritual pylon: model colour groups, a glowing crystal, an HP/alert ring
 // and the scorch mark left after it is destroyed.
 struct PylonActor
 {
     std::vector<RenderItem*> Parts;
+    // Part transforms relative to the pylon origin, so a new run can relocate
+    // the whole actor without rebuilding geometry.
+    std::vector<DirectX::XMMATRIX> PartLocals;
+    DirectX::XMMATRIX ScorchLocal = DirectX::XMMatrixIdentity();
     RenderItem* Crystal = nullptr;
     RenderItem* Ring = nullptr;
     RenderItem* Scorch = nullptr;
@@ -134,8 +140,12 @@ private:
     void BuildEffectRenderPool();
     void BuildSkullInstances();
     void BuildZombies();
+    void BuildWardens();
+    void BuildLiches();
+    void BuildBoss();
     void BuildPylons();
-    void GeneratePylonSpots();
+    void GeneratePylonSpots(uint32_t seed);
+    void RepositionPylons(uint32_t seed);
     void AddStaticCollider(float x, float z, float radius);
 
     bool AddModelInstance(const std::string& type, const DirectX::XMMATRIX& world);
@@ -148,6 +158,15 @@ private:
     void DrawRenderItems(ID3D12GraphicsCommandList* cmdList, const std::vector<RenderItem*>& ritems);
     void DrawSkullInstances(ID3D12GraphicsCommandList* cmdList);
 
+    // HDR offscreen scene target + bloom mip chain.
+    void CreateOffscreenTargets();
+    void DrawPostProcessing();
+    void TransitionResource(ID3D12Resource* resource,
+                            D3D12_RESOURCE_STATES before,
+                            D3D12_RESOURCE_STATES after);
+    void CreateShadowMap();
+    void DrawShadowPass();
+
     void SyncGameToRenderItems(float dt);
     void UpdateSkyVisuals();
     void UpdatePlayerVisuals(float dt);
@@ -157,15 +176,21 @@ private:
     void ResetPlayerAnimation();
     void UpdateEnemyVisuals();
     void UpdateZombieVisuals(float dt);
+    void UpdateWardenVisuals(float dt);
+    void UpdateLichVisuals(float dt);
+    void UpdateBossVisuals(float dt);
+    void UpdateHexVisuals();
+    void UpdatePickupVisuals();
     void UpdateFireballVisuals();
     void UpdateBoltVisuals();
     void UpdatePylonVisuals();
     void UpdateSlashVisual();
+    void UpdateDefenseVisuals();
     void UpdateChargeVisuals();
     void ProcessGameEvents();
 
     void StartGame();
-    void RestartGame();
+    void RestartGame(bool sameSeed = false);
     void ReturnToMenu();
     void PauseGame();
     void ResumeGame();
@@ -174,6 +199,8 @@ private:
     void SetMouseLookEnabled(bool enabled);
     void LoadBestScore();
     void SaveBestScore();
+    void LoadSettings();
+    void SaveSettings();
     void CommitBestScore();
     bool CommitVictoryRecord();
     int CurrentBestScore() const;
@@ -249,6 +276,18 @@ private:
     std::vector<ZombieActor> mZombieActors;
     bool mUseZombieModel = false;
 
+    // New enemy models (M8-1/M8-2) and their per-actor render bundles.
+    PropSet mWardenModel;
+    PropSet mLichModel;
+    PropSet mBossModel;
+    std::vector<ModelActor> mWardenActors;
+    std::vector<ModelActor> mLichActors;
+    ModelActor mBossActor;
+    std::vector<RenderItem*> mBossCoreParts;
+    bool mUseWardenModel = false;
+    bool mUseLichModel = false;
+    bool mUseBossModel = false;
+
     std::array<PylonActor, SurvivalGame::MaxPylons> mPylonActors;
     std::vector<SurvivalGame::CircleCollider> mStaticColliders;
     std::vector<SurvivalGame::PylonSpot> mPylonSpots;
@@ -261,8 +300,20 @@ private:
     RenderItem* mBoltCores[SurvivalGame::MaxBolts] = {};
     RenderItem* mBoltHalos[SurvivalGame::MaxBolts] = {};
     RenderItem* mSlashArc = nullptr;
+    RenderItem* mShieldArc = nullptr;
+    RenderItem* mNovaRing = nullptr;
+    float mNovaTimer = 0.0f;
     RenderItem* mChargeItems[SurvivalGame::MaxEnemies] = {};
     RenderItem* mTelegraphItems[SurvivalGame::MaxEnemies] = {};
+    RenderItem* mWardenTelegraphs[SurvivalGame::MaxWardens] = {};
+    RenderItem* mHexItems[SurvivalGame::MaxHexes] = {};
+    RenderItem* mPickupCores[SurvivalGame::MaxPickups] = {};
+    RenderItem* mPickupHalos[SurvivalGame::MaxPickups] = {};
+    RenderItem* mBossTelegraph = nullptr;
+    RenderItem* mBossNovaRing = nullptr;
+    float mBossNovaTimer = 0.0f;
+    float mBossNovaX = 0.0f;
+    float mBossNovaZ = 0.0f;
 
     static constexpr int MaxTrailParticles = 96;
     std::array<TrailParticle, MaxTrailParticles> mTrailParticles;
@@ -275,6 +326,33 @@ private:
     // Programmatic swing pose and slash arc lifetime.
     float mSwingTimer = 0.0f;
 
+    static constexpr int BloomLevels = 5;
+    static constexpr DXGI_FORMAT SceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+
+    struct BloomTarget
+    {
+        Microsoft::WRL::ComPtr<ID3D12Resource> Resource;
+        UINT Width = 1;
+        UINT Height = 1;
+    };
+
+    Microsoft::WRL::ComPtr<ID3D12Resource> mSceneColor;
+    uint32_t mSceneColorSrv = 0;
+    BloomTarget mBloomTargets[BloomLevels];
+    uint32_t mBloomSrvs[BloomLevels] = {};
+    bool mOffscreenReady = false;
+    bool mBloomEnabled = true;
+    float mBloomIntensity = 0.55f;
+    float mBloomThreshold = 0.90f;
+    float mExposure = 1.00f;
+
+    static constexpr UINT ShadowMapSize = 2048;
+    Microsoft::WRL::ComPtr<ID3D12Resource> mShadowMap;
+    uint32_t mShadowMapSrv = 0;
+    bool mShadowsEnabled = true;
+    bool mDebugShadowMap = false;
+    bool mProceduralMaterials = true;
+
     PerPassCB mMainPassCB;
     DirectX::XMFLOAT4X4 mView = MathHelper::Identity4x4();
     DirectX::XMFLOAT4X4 mProj = MathHelper::Identity4x4();
@@ -286,8 +364,13 @@ private:
     bool mCameraSnap = true;
     bool mLookEnabled = false;
 
+    // Persisted in bin/settings.txt (M10-1).
+    float mMouseSensitivity = 1.0f;
+    bool mInvertY = false;
+
     float mVisualTime = 0.0f;
     float mScreenFlash = 0.0f;
+    DirectX::XMFLOAT3 mScreenFlashColor = { 150.0f, 10.0f, 8.0f };
     int mBestScores[3] = { 0, 0, 0 };
     int mBestTimes[3] = { 0, 0, 0 };
     bool mVictoryNewBest = false;
@@ -307,6 +390,8 @@ private:
     DirectX::XMFLOAT3 mToSun = { 0.0f, 1.0f, 0.0f };
     DirectX::XMFLOAT4 mClearColor = { 0.520f, 0.580f, 0.680f, 1.0f };
 
+    uint32_t mCurrentSeed = 0;
+    bool mTWasDown = false;
     bool mSpaceWasDown = false;
     bool mRWasDown = false;
     bool mPWasDown = false;
@@ -316,4 +401,8 @@ private:
     bool mMWasDown = false;
     bool mMeleeWasDown = false;
     bool mBoltWasDown = false;
+    bool mUltimateWasDown = false;
+    bool mDigit1WasDown = false;
+    bool mDigit2WasDown = false;
+    bool mDigit3WasDown = false;
 };

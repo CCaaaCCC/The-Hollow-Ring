@@ -35,10 +35,22 @@ if not exist "%ROOT%bin\Models\player_skinned" mkdir "%ROOT%bin\Models\player_sk
 xcopy /Y /Q "%ROOT%Models\player_skinned\*.txt" "%ROOT%bin\Models\player_skinned\" >nul
 xcopy /Y /Q /I /E "%ROOT%Models\props\*" "%ROOT%bin\Models\props\" >nul
 xcopy /Y /Q /I "%ROOT%Models\zombie\*.txt" "%ROOT%bin\Models\zombie\" >nul
+for %%D in (warden lich boss) do (
+    if not exist "%ROOT%bin\Models\%%D" mkdir "%ROOT%bin\Models\%%D"
+    xcopy /Y /Q "%ROOT%Models\%%D\*.txt" "%ROOT%bin\Models\%%D\" >nul
+)
+set "D3D12BIN=%ROOT%Demos\C8_LitShapes\packages\Microsoft.Direct3D.D3D12.1.610.4\build\native\bin\x64"
+if not exist "%D3D12BIN%\D3D12Core.dll" (
+    echo [ERROR] NuGet package Microsoft.Direct3D.D3D12 is not restored.
+    echo         Missing: %D3D12BIN%\D3D12Core.dll
+    echo         Restore packages before building, otherwise the game crashes on startup.
+    pause
+    exit /b 1
+)
 copy /Y "%ROOT%External\dxc\bin\x64\dxcompiler.dll" "%ROOT%bin\" >nul
 copy /Y "%ROOT%External\dxc\bin\x64\dxil.dll" "%ROOT%bin\" >nul
-copy /Y "%ROOT%Demos\C8_LitShapes\packages\Microsoft.Direct3D.D3D12.1.610.4\build\native\bin\x64\D3D12Core.dll" "%ROOT%bin\D3D12\" >nul
-copy /Y "%ROOT%Demos\C8_LitShapes\packages\Microsoft.Direct3D.D3D12.1.610.4\build\native\bin\x64\d3d12SDKLayers.dll" "%ROOT%bin\D3D12\" >nul
+copy /Y "%D3D12BIN%\D3D12Core.dll" "%ROOT%bin\D3D12\" >nul
+copy /Y "%D3D12BIN%\d3d12SDKLayers.dll" "%ROOT%bin\D3D12\" >nul
 
 echo.
 echo [OK] Output: %ROOT%bin\LitShapes_debug64.exe

@@ -240,6 +240,10 @@ struct Material
     float DisplacementScale = 1.0f;
     DirectX::XMFLOAT4X4 MatTransform = MathHelper::Identity4x4();
 
+    // Procedural surface family consumed by BasicLit (12 stone, 13 wood,
+    // 14 metal, 15 bone, 16 cloth). Copied into RenderItem::FxType.
+    int SurfaceType = 0;
+
     // Used in ray tracing demos only.
     float TransparencyWeight = 0.0f;
     float IndexOfRefraction = 0.0f;

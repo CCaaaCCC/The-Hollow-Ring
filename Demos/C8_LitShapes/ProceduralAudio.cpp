@@ -236,11 +236,10 @@ void ProceduralAudio::StopCharge(int enemyIndex)
         if (mChargeEnemy[i] != enemyIndex)
             continue;
 
+        // Finish the current loop iteration instead of cutting mid-sample:
+        // a hard Stop() here was the source of the charge-truncation pop.
         if (mChargeVoices[i] != nullptr)
-        {
-            mChargeVoices[i]->Stop(0);
-            mChargeVoices[i]->FlushSourceBuffers();
-        }
+            mChargeVoices[i]->ExitLoop(0);
         mChargeEnemy[i] = -1;
     }
 }
@@ -253,10 +252,7 @@ void ProceduralAudio::StopAllCharges()
     for (int i = 0; i < 2; ++i)
     {
         if (mChargeVoices[i] != nullptr)
-        {
-            mChargeVoices[i]->Stop(0);
-            mChargeVoices[i]->FlushSourceBuffers();
-        }
+            mChargeVoices[i]->ExitLoop(0);
         mChargeEnemy[i] = -1;
     }
 }
@@ -324,6 +320,26 @@ void ProceduralAudio::PlayPylonBreak(float pan)
 void ProceduralAudio::PlayVictory()
 {
     PlayOneShot(mVictory, 0.0f, 0.90f);
+}
+
+void ProceduralAudio::PlayBlock(float pan)
+{
+    PlayOneShot(mBlock, pan, 0.80f);
+}
+
+void ProceduralAudio::PlayPerfectBlock(float pan)
+{
+    PlayOneShot(mPerfectBlock, pan, 0.95f);
+}
+
+void ProceduralAudio::PlayReflect(float pan)
+{
+    PlayOneShot(mReflect, pan, 0.75f);
+}
+
+void ProceduralAudio::PlayUltimate()
+{
+    PlayOneShot(mUltimate, 0.0f, 1.0f);
 }
 
 void ProceduralAudio::PlayOneShot(const std::vector<int16_t>& data, float pan, float volume)
@@ -574,5 +590,52 @@ void ProceduralAudio::GenerateSounds()
                            std::min(1.0f, (2.4f - t) / 0.4f);
         sum += 0.07f * std::sin(TwoPi * 130.81f * t) * fade;
         return sum;
+    });
+
+    mBlock = makeBuffer(0.20f, [&](float t, int) -> float
+    {
+        noise = 0.55f * noise + 0.45f * noiseDist(rng);
+        const float clang =
+            (std::sin(TwoPi * 1180.0f * t) + 0.6f * std::sin(TwoPi * 1730.0f * t) +
+             0.35f * std::sin(TwoPi * 2540.0f * t)) * std::exp(-t * 26.0f) * 0.30f;
+        const float grit = noise * std::exp(-t * 55.0f) * 0.25f;
+        return clang + grit;
+    });
+
+    mPerfectBlock = makeBuffer(0.55f, [&](float t, int) -> float
+    {
+        const float notes[3] = { 1046.5f, 1568.0f, 2093.0f };
+        float sum = 0.0f;
+        for (int i = 0; i < 3; ++i)
+        {
+            sum += 0.18f * std::sin(TwoPi * notes[i] * t) *
+                   std::exp(-t * (5.0f + 2.5f * (float)i));
+        }
+        noise = 0.40f * noise + 0.60f * noiseDist(rng);
+        sum += noise * std::exp(-t * 60.0f) * 0.20f;
+        return sum;
+    });
+
+    float reflectPhase = 0.0f;
+    mReflect = makeBuffer(0.30f, [&](float t, int) -> float
+    {
+        const float n = std::min(1.0f, t / 0.30f);
+        const float frequency = 420.0f + 960.0f * n;
+        reflectPhase += TwoPi * frequency / (float)SampleRate;
+        noise = 0.60f * noise + 0.40f * noiseDist(rng);
+        const float envelope = std::min(1.0f, t / 0.015f) * std::exp(-t * 7.0f);
+        return (0.22f * std::sin(reflectPhase) + 0.12f * noise) * envelope;
+    });
+
+    mUltimate = makeBuffer(1.5f, [&](float t, int) -> float
+    {
+        noise = 0.88f * noise + 0.12f * noiseDist(rng);
+        const float boom = std::sin(TwoPi * 54.0f * t) * std::exp(-t * 2.6f) * 0.45f;
+        const float sub = std::sin(TwoPi * 108.0f * t) * std::exp(-t * 4.0f) * 0.20f;
+        const float crack = noise * std::exp(-t * 18.0f) * 0.32f;
+        const float swell = std::sin(TwoPi * 392.0f * t) *
+                            std::min(1.0f, t / 0.4f) * std::exp(-t * 1.6f) * 0.10f;
+        const float fade = std::min(1.0f, (1.5f - t) / 0.35f);
+        return (boom + sub + crack + swell) * fade;
     });
 }

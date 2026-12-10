@@ -155,21 +155,15 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="..\..\Common\Camera.cpp" />
     <ClCompile Include="..\..\Common\d3dApp.cpp" />
     <ClCompile Include="..\..\Common\d3dUtil.cpp" />
     <ClCompile Include="..\..\Common\GameTimer.cpp" />
     <ClCompile Include="..\..\Common\DescriptorUtil.cpp" />
     <ClCompile Include="..\..\Common\LoadM3d.cpp" />
-    <ClCompile Include="..\..\Common\MaterialLib.cpp" />
     <ClCompile Include="..\..\Common\MeshGen.cpp" />
     <ClCompile Include="..\..\Common\MathHelper.cpp" />
-    <ClCompile Include="..\..\Common\Prepass.cpp" />
-    <ClCompile Include="..\..\Common\PsoLib.cpp" />
     <ClCompile Include="..\..\Common\Random.cpp" />
-    <ClCompile Include="..\..\Common\ShaderLib.cpp" />
     <ClCompile Include="..\..\Common\SkinnedData.cpp" />
-    <ClCompile Include="..\..\Common\TextureLib.cpp" />
     <ClCompile Include="..\..\External\DirectXTK12\Src\AlphaTestEffect.cpp" />
     <ClCompile Include="..\..\External\DirectXTK12\Src\BasicEffect.cpp" />
     <ClCompile Include="..\..\External\DirectXTK12\Src\BasicPostProcess.cpp" />
@@ -224,23 +218,17 @@
     <ClCompile Include="ProceduralAudio.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\..\Common\Camera.h" />
     <ClInclude Include="..\..\Common\d3dApp.h" />
     <ClInclude Include="..\..\Common\d3dUtil.h" />
     <ClInclude Include="..\..\Common\d3dx12.h" />
     <ClInclude Include="..\..\Common\GameTimer.h" />
     <ClInclude Include="..\..\Common\DescriptorUtil.h" />
     <ClInclude Include="..\..\Common\LoadM3d.h" />
-    <ClInclude Include="..\..\Common\MaterialLib.h" />
     <ClInclude Include="..\..\Common\MeshGen.h" />
     <ClInclude Include="..\..\Common\MathHelper.h" />
     <ClInclude Include="..\..\Common\MeshUtil.h" />
-    <ClInclude Include="..\..\Common\Prepass.h" />
-    <ClInclude Include="..\..\Common\PsoLib.h" />
     <ClInclude Include="..\..\Common\Random.h" />
-    <ClInclude Include="..\..\Common\ShaderLib.h" />
     <ClInclude Include="..\..\Common\SkinnedData.h" />
-    <ClInclude Include="..\..\Common\TextureLib.h" />
     <ClInclude Include="..\..\Common\UploadBuffer.h" />
     <ClInclude Include="..\..\External\DirectXTK12\Inc\Audio.h" />
     <ClInclude Include="..\..\External\DirectXTK12\Inc\BufferHelpers.h" />
@@ -323,6 +311,16 @@
     </CopyFileToFolders>
   </ItemGroup>
   <ItemGroup>
+    <CopyFileToFolders Include="..\..\Shaders\PostProcess.hlsl">
+      <FileType>Document</FileType>
+      <DestinationFolders Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)\Shaders</DestinationFolders>
+      <DestinationFolders Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)\Shaders</DestinationFolders>
+    </CopyFileToFolders>
+    <CopyFileToFolders Include="..\..\Shaders\ShadowDepth.hlsl">
+      <FileType>Document</FileType>
+      <DestinationFolders Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)\Shaders</DestinationFolders>
+      <DestinationFolders Condition="'$(Configuration)|$(Platform)'=='Release|x64'">$(OutDir)\Shaders</DestinationFolders>
+    </CopyFileToFolders>
     <CopyFileToFolders Include="..\..\Shaders\Common.hlsl">
       <FileType>Document</FileType>
       <DestinationFolders Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">$(OutDir)\Shaders</DestinationFolders>

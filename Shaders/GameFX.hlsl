@@ -13,6 +13,10 @@
 #define FX_SOFT_RIM    6
 #define FX_SKY         7
 #define FX_SLASH       8
+#define FX_SHIELD      9
+#define FX_NOVA        10
+#define FX_LINE        11
+#define FX_HEX         12
 
 struct VertexIn
 {
@@ -165,6 +169,79 @@ float4 PS(VertexOut pin) : SV_Target
 
         result.rgb = color * radial * angMask * (0.45f + 1.8f * band) *
                      intensity * (0.30f + fade);
+        result.a = 1.0f;
+    }
+    else if(effect == FX_SHIELD)
+    {
+        // Vertical ward in front of the knight: a rippling luminous band.
+        float2 p = pin.LocalPos.xy * 2.0f;
+        float r = length(p);
+        float band = smoothstep(0.52f, 0.70f, r) * (1.0f - smoothstep(0.92f, 1.0f, r));
+        float ripple = 0.75f + 0.25f * sin(time * 10.0f + r * 8.0f);
+        result.rgb = color * band * intensity * ripple * 1.35f;
+        result.a = 1.0f;
+    }
+    else if(effect == FX_NOVA)
+    {
+        // Ground shockwave from the soul nova; progress drives the fade.
+        float2 p = pin.LocalPos.xy * 2.0f;
+        float r = length(p);
+        float edge = smoothstep(0.82f, 0.93f, r) * (1.0f - smoothstep(0.96f, 1.0f, r));
+        float fill = (1.0f - smoothstep(0.0f, 1.0f, r)) * 0.18f;
+        float fade = 1.0f - saturate(progress);
+        result.rgb = color * (edge * 2.2f + fill) * intensity * fade;
+        result.a = 1.0f;
+    }
+    else if(effect == FX_LINE)
+    {
+        // Warden charge lane. Local +Y runs from the caster to the far end;
+        // the quad is pre-stretched and pre-rotated along the charge vector.
+        float2 p = pin.LocalPos.xy;
+        float across = abs(p.x) * 2.0f;
+        float along = p.y + 0.5f;
+
+        float edge = smoothstep(0.62f, 0.95f, across) *
+                     (1.0f - smoothstep(1.0f, 1.05f, across));
+        float core = 1.0f - smoothstep(0.0f, 0.98f, across);
+        float sweep = frac(time * 1.4f + seed);
+        float band = exp(-pow((along - sweep) * 4.5f, 2.0f));
+        float fill = core * (0.10f + 0.10f * progress);
+
+        result.rgb = color * (edge * 0.85f + fill + band * core * 0.9f) * intensity;
+        result.a = 1.0f;
+    }
+    else if(effect == FX_HEX)
+    {
+        // Curse circle. progress is the normalised lifetime (warn + active).
+        const float warnFrac = 0.259f; // 1.4 s warn / 5.4 s total
+        float2 p = pin.LocalPos.xy * 2.0f;
+        float r = length(p);
+        float ang = atan2(p.y, p.x);
+
+        if(progress < warnFrac)
+        {
+            // Warning: a ring closes in while the border pulses.
+            float t = saturate(progress / warnFrac);
+            float warnRing = smoothstep(t * 0.92f - 0.05f, t * 0.92f, r) *
+                             (1.0f - smoothstep(t * 0.92f, t * 0.92f + 0.06f, r));
+            float outer = smoothstep(0.92f, 0.96f, r) * (1.0f - smoothstep(0.96f, 1.0f, r));
+            float pulse = 0.55f + 0.45f * sin(time * 20.0f);
+            result.rgb = color * (warnRing * 1.7f + outer * 0.45f) * intensity * pulse;
+        }
+        else
+        {
+            // Active: filled, swirling rune ring that slowly turns.
+            float a = saturate((progress - warnFrac) / (1.0f - warnFrac));
+            float fade = 1.0f - a * 0.35f;
+            float outer = smoothstep(0.88f, 0.93f, r) * (1.0f - smoothstep(0.96f, 1.0f, r));
+            float tick = frac(ang / 6.28318f * 8.0f - time * 0.18f);
+            float rune = smoothstep(0.52f, 0.62f, r) * (1.0f - smoothstep(0.82f, 0.90f, r)) *
+                         step(0.82f, tick);
+            float fill = (1.0f - smoothstep(0.0f, 1.0f, r)) * 0.20f;
+            float swirl = 0.75f + 0.25f * sin(ang * 3.0f + time * 2.2f);
+            result.rgb = color * (outer * 1.1f + rune * 1.9f + fill * swirl) *
+                         intensity * fade;
+        }
         result.a = 1.0f;
     }
     else // FX_TELEGRAPH

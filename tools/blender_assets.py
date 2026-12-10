@@ -831,6 +831,192 @@ def build_zombie(b, seed=11):
               (0, 0.2 * s, 0))
 
 
+def build_warden(b):
+    """Grave warden: 3.6 m heavy armoured charger with a halberd.
+
+    Colour groups: armor, armorDark, cloth, rune (emissive), weapon.
+    Authored at real scale; convert with --height 0.
+    """
+    b.material('armor', (0.21, 0.22, 0.25), 0.50)
+    b.material('armorDark', (0.095, 0.10, 0.115), 0.62)
+    b.material('cloth', (0.30, 0.065, 0.06), 0.90)
+    b.material('rune', (0.95, 0.38, 0.12), 0.30)
+    b.material('weapon', (0.62, 0.65, 0.70), 0.35)
+
+    for s in (-1, 1):
+        x = s * 0.30
+        b.box('armorDark', (0.44, 0.22, 0.74), (x, 0.11, 0.10))
+        b.cyl('armor', 0.21, 0.18, 0.78, (x, 0.61, 0), seg=8)
+        b.sphere('armorDark', 0.23, (x, 1.06, 0.03), (1, 0.85, 1), u=8, v=5)
+        b.cyl('armor', 0.25, 0.21, 0.78, (s * 0.28, 1.52, 0), seg=8)
+        b.cyl('armorDark', 0.10, 0.0, 0.30, (x, 1.08, 0.24), (PI * 0.5, 0, 0), 4)
+
+    b.box('armorDark', (0.84, 0.34, 0.54), (0, 2.02, 0))
+    b.box('cloth', (0.90, 0.12, 0.60), (0, 2.20, 0))
+
+    b.cyl('armor', 0.62, 0.50, 0.92, (0, 2.72, 0), seg=10, scale=(1, 1, 0.72))
+    b.box('armorDark', (0.30, 0.60, 0.06), (0, 2.72, 0.40))
+    b.box('rune', (0.22, 0.22, 0.05), (0, 2.80, 0.44), (0, 0, PI * 0.25))
+
+    for s in (-1, 1):
+        b.sphere('armor', 0.36, (s * 0.70, 3.04, 0), (1.20, 0.85, 1.12), u=10, v=6)
+        b.cyl('armorDark', 0.11, 0.0, 0.42, (s * 0.86, 3.30, 0),
+              (0, 0, -s * 0.55), 5)
+        b.cyl('armorDark', 0.09, 0.0, 0.34, (s * 0.62, 3.36, 0),
+              (0, 0, -s * 0.20), 5)
+        b.torus('rune', 0.30, 0.035, (s * 0.70, 2.92, 0), (0, 0, 0), 14, 5)
+        b.cyl('armorDark', 0.18, 0.16, 0.70, (s * 0.74, 2.58, 0), seg=8)
+        b.cyl('armor', 0.17, 0.15, 0.64, (s * 0.76, 1.98, 0.08), seg=8)
+        b.box('armorDark', (0.26, 0.28, 0.28), (s * (0.77 + 0.09 * (s > 0)), 1.58, 0.10))
+
+    b.cyl('armorDark', 0.19, 0.19, 0.20, (0, 3.24, 0), seg=8)
+    b.cyl('armor', 0.31, 0.27, 0.50, (0, 3.38, 0), seg=10)
+    b.box('armorDark', (0.40, 0.06, 0.08), (0, 3.40, 0.29))
+    b.box('armorDark', (0.07, 0.30, 0.08), (0, 3.30, 0.30))
+    for s in (-1, 1):
+        b.cyl('armorDark', 0.09, 0.0, 0.50, (s * 0.34, 3.52, 0),
+              (0, 0, -s * 1.05), 5)
+
+    b.box('cloth', (0.58, 1.35, 0.05), (0, 1.50, 0.36), (0.05, 0, 0))
+    b.box('rune', (0.20, 0.20, 0.03), (0, 1.75, 0.41), (0, 0, PI * 0.25))
+    b.box('cloth', (1.10, 1.90, 0.06), (0, 2.15, -0.44), (0.07, 0, 0))
+    b.box('cloth', (0.50, 0.50, 0.06), (0.50, 1.20, -0.52), (0.07, 0, 0))
+    b.box('cloth', (0.44, 0.62, 0.06), (-0.46, 1.10, -0.52), (0.07, 0, 0))
+
+    # Halberd held upright in the right hand. The axe head sits below the
+    # pauldron so the two never intersect.
+    b.cyl('armorDark', 0.05, 0.05, 3.20, (0.96, 1.60, 0.16), seg=6)
+    b.box('weapon', (0.05, 0.60, 0.44), (0.96, 2.35, 0.40))
+    b.cyl('weapon', 0.09, 0.0, 0.46, (0.96, 3.43, 0.16), (0, 0, 0), 4)
+    b.box('weapon', (0.05, 0.18, 0.28), (0.96, 2.35, -0.08))
+    b.box('rune', (0.08, 0.10, 0.12), (0.96, 2.02, 0.16))
+
+
+def build_lich(b):
+    """Lich: 2.2 m robed caster that hovers above the ground.
+
+    Colour groups: robe, robeDark, bone, rune (emissive), staff.
+    The hem tapers to a point at y = 0; the game adds the hover offset.
+    """
+    b.material('robe', (0.13, 0.10, 0.17), 0.92)
+    b.material('robeDark', (0.055, 0.045, 0.075), 0.95)
+    b.material('bone', (0.55, 0.52, 0.42), 0.78)
+    b.material('rune', (0.45, 0.95, 0.35), 0.30)
+    b.material('staff', (0.16, 0.12, 0.09), 0.85)
+
+    b.cyl('robe', 0.50, 0.20, 1.30, (0, 0.65, 0), seg=10)
+    for i in range(8):
+        a = 2.0 * PI * i / 8 + 0.2
+        b.box('robeDark', (0.16, 0.30, 0.04),
+              (math.cos(a) * 0.47, 0.15, math.sin(a) * 0.47),
+              (0, PI * 0.5 - a, 0))
+
+    b.cyl('robe', 0.20, 0.25, 0.52, (0, 1.56, 0), seg=8, scale=(1, 1, 0.75))
+    b.box('robeDark', (0.66, 0.14, 0.36), (0, 1.80, 0))
+    b.cyl('robeDark', 0.24, 0.33, 0.20, (0, 1.92, -0.02), seg=10)
+
+    # Hood sits behind the skull so the face stays visible from the front.
+    b.sphere('robeDark', 0.25, (0, 2.05, -0.09), (1.0, 1.06, 1.0), u=10, v=6)
+    b.box('robeDark', (0.46, 0.06, 0.22), (0, 2.24, 0.06), (-0.30, 0, 0))
+    b.sphere('bone', 0.17, (0, 1.99, 0.13), (0.92, 1.05, 1.0), u=10, v=6)
+    b.box('bone', (0.17, 0.09, 0.10), (0, 1.88, 0.21))
+    for s in (-1, 1):
+        b.box('rune', (0.06, 0.05, 0.03), (s * 0.065, 2.01, 0.285))
+    b.box('robeDark', (0.05, 0.07, 0.03), (0, 1.93, 0.285))
+
+    # Left arm hangs with the wide sleeve end at the wrist; the right arm
+    # reaches forward to grip the staff.
+    b.cyl('robe', 0.16, 0.09, 0.66, (-0.34, 1.50, 0.04), (0.20, 0, -0.18), seg=7)
+    b.box('bone', (0.09, 0.11, 0.10), (-0.40, 1.12, -0.03))
+    b.cyl('robe', 0.09, 0.16, 0.60, (0.36, 1.66, 0.20), (1.35, 0, -0.15), seg=7)
+    b.box('bone', (0.09, 0.11, 0.10), (0.40, 1.74, 0.55))
+
+    b.cyl('staff', 0.035, 0.035, 2.30, (0.46, 1.15, 0.55), seg=6)
+    b.cyl('staff', 0.06, 0.0, 0.22, (0.46, 2.34, 0.55), (0, 0, 0), 5)
+    b.torus('staff', 0.17, 0.035, (0.46, 2.46, 0.55), (PI * 0.5, 0, 0), 14, 5)
+    b.sphere('rune', 0.10, (0.46, 2.46, 0.55), u=8, v=5)
+
+    # Hover sigil: a rune ring with studs just above the ground plane.
+    b.torus('rune', 0.62, 0.03, (0, 0.12, 0), (0, 0, 0), 18, 5)
+    for i in range(6):
+        a = 2.0 * PI * i / 6
+        b.box('rune', (0.07, 0.07, 0.07),
+              (math.cos(a) * 0.62, 0.12, math.sin(a) * 0.62), (0, a, PI * 0.25))
+
+
+def build_boss(b):
+    """The Hollow King: 4.6 m skeletal lord with bone wings and a chest core.
+
+    Colour groups: bone, boneDark, crown, core (emissive), cloth.
+    """
+    b.material('bone', (0.52, 0.49, 0.40), 0.78)
+    b.material('boneDark', (0.17, 0.16, 0.14), 0.88)
+    b.material('crown', (0.62, 0.47, 0.18), 0.40)
+    b.material('core', (0.95, 0.16, 0.30), 0.25)
+    b.material('cloth', (0.11, 0.05, 0.09), 0.94)
+
+    for s in (-1, 1):
+        x = s * 0.42
+        b.box('boneDark', (0.50, 0.20, 0.90), (x, 0.10, 0.14))
+        b.cyl('bone', 0.15, 0.19, 0.90, (x, 0.62, 0), seg=7)
+        b.sphere('bone', 0.24, (x, 1.12, 0.04), (1, 0.9, 1), u=8, v=5)
+        b.cyl('bone', 0.21, 0.17, 0.86, (s * 0.40, 1.58, 0), seg=7)
+
+    b.box('bone', (1.06, 0.42, 0.62), (0, 2.10, 0))
+    b.box('cloth', (0.80, 1.30, 0.06), (0, 1.55, 0.34), (0.06, 0, 0))
+    b.box('cloth', (0.70, 1.10, 0.06), (0, 1.60, -0.34), (0.06, 0, 0))
+
+    for i in range(6):
+        b.box('boneDark', (0.26, 0.14, 0.26), (0, 2.42 + i * 0.20, -0.06))
+    for y, r in ((2.62, 0.58), (2.86, 0.66), (3.10, 0.70), (3.34, 0.62)):
+        b.torus('bone', r, 0.055, (0, y, 0.02), (0, 0, 0), 16, 5)
+    b.box('bone', (0.18, 0.90, 0.10), (0, 2.98, 0.62))
+
+    b.sphere('core', 0.36, (0, 2.98, 0.02), (1, 1.15, 1), u=12, v=8)
+    for i in range(4):
+        a = PI * 0.25 + i * PI * 0.5
+        b.sphere('core', 0.10, (math.cos(a) * 0.52, 2.98, math.sin(a) * 0.52),
+                 u=6, v=4)
+
+    for s in (-1, 1):
+        b.sphere('bone', 0.40, (s * 0.92, 3.52, 0), (1.15, 0.85, 1.1), u=10, v=6)
+        b.cyl('boneDark', 0.13, 0.0, 0.55, (s * 1.10, 3.86, 0),
+              (0, 0, -s * 0.50), 5)
+        b.cyl('bone', 0.17, 0.14, 0.95, (s * 1.00, 2.98, 0.02), seg=7)
+        b.sphere('bone', 0.19, (s * 1.02, 2.46, 0.04), u=8, v=5)
+        b.cyl('bone', 0.15, 0.12, 0.92, (s * 1.04, 1.96, 0.16), (-0.30, 0, 0), seg=7)
+        b.box('boneDark', (0.30, 0.30, 0.30), (s * 1.06, 1.44, 0.32))
+        for k in range(3):
+            b.cyl('boneDark', 0.05, 0.0, 0.34,
+                  (s * 1.06 + (k - 1) * 0.10, 1.22, 0.36), (PI, 0, 0), 4)
+
+        # Bone wings: four ribs fanning out behind each shoulder.
+        for i, (ang, length) in enumerate(((0.95, 1.60), (1.20, 1.45),
+                                         (1.45, 1.25), (1.70, 1.00))):
+            cx = s * 0.55 + s * math.sin(ang) * length * 0.5
+            cy = 3.45 + math.cos(ang) * length * 0.5
+            b.cyl('boneDark', 0.075, 0.03, length, (cx, cy, -0.55),
+                  (0, 0, -s * ang), 5)
+
+    b.cyl('boneDark', 0.16, 0.16, 0.24, (0, 3.66, 0), seg=8)
+    b.sphere('bone', 0.38, (0, 3.98, 0.02), (0.95, 1.05, 1.05), u=12, v=8)
+    b.box('bone', (0.44, 0.24, 0.40), (0, 3.74, 0.14))
+    for s in (-1, 1):
+        b.box('boneDark', (0.14, 0.12, 0.06), (s * 0.15, 4.00, 0.40))
+        b.box('core', (0.07, 0.06, 0.03), (s * 0.15, 4.00, 0.435))
+    b.box('boneDark', (0.06, 0.10, 0.05), (0, 3.88, 0.42))
+
+    b.torus('crown', 0.34, 0.05, (0, 4.30, 0), (0, 0, 0), 16, 5)
+    for i in range(8):
+        a = 2.0 * PI * i / 8
+        b.cyl('crown', 0.07, 0.0, 0.30,
+              (math.cos(a) * 0.34, 4.48, math.sin(a) * 0.34), (0, 0, 0), 4)
+
+    b.box('cloth', (1.90, 2.60, 0.07), (0, 2.35, -0.62), (0.08, 0, 0))
+    for x, h in ((-0.75, 0.70), (-0.25, 0.45), (0.30, 0.60), (0.80, 0.40)):
+        b.box('cloth', (0.40, h, 0.07), (x, 1.05 - h * 0.5, -0.78), (0.08, 0, 0))
+
+
 ASSETS = {
     'headstone_a': build_headstone_a,
     'headstone_b': build_headstone_b,
@@ -845,6 +1031,9 @@ ASSETS = {
     'ritual_pylon': build_ritual_pylon,
     'knight': build_knight,
     'zombie': build_zombie,
+    'warden': build_warden,
+    'lich': build_lich,
+    'boss': build_boss,
 }
 
 

@@ -40,6 +40,10 @@ public:
     void PlayPylonHit(float pan);
     void PlayPylonBreak(float pan);
     void PlayVictory();
+    void PlayBlock(float pan);
+    void PlayPerfectBlock(float pan);
+    void PlayReflect(float pan);
+    void PlayUltimate();
 
 private:
     void Shutdown();
@@ -76,4 +80,8 @@ private:
     std::vector<int16_t> mPylonHit;
     std::vector<int16_t> mPylonBreak;
     std::vector<int16_t> mVictory;
+    std::vector<int16_t> mBlock;
+    std::vector<int16_t> mPerfectBlock;
+    std::vector<int16_t> mReflect;
+    std::vector<int16_t> mUltimate;
 };

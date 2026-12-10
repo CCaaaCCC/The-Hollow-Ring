@@ -16,6 +16,7 @@ struct VertexOut
 	float4 PosH     : SV_POSITION;
     float3 PosW     : POSITION2;
     float3 NormalW  : NORMAL;
+    float4 ShadowPosH : POSITION3;
 #if DRAW_INSTANCED
     nointerpolation uint MatIndex : MATINDEX;
     nointerpolation float Alpha    : ALPHA;
@@ -56,7 +57,59 @@ VertexOut VS(VertexIn vin
     // Transform to homogeneous clip space.
     vout.PosH = mul(posW, gViewProj);
 
+    // Light-space position for the directional shadow lookup.
+    vout.ShadowPosH = mul(posW, gShadowTransform);
+
     return vout;
+}
+
+//---------------------------------------------------------------------------------------
+// Texture-free surface detail: value noise + fbm (four octaves max).
+//---------------------------------------------------------------------------------------
+
+float Hash13(float3 p)
+{
+    p = frac(p * 0.1031f);
+    p += dot(p, p.yzx + 33.33f);
+    return frac((p.x + p.y) * p.z);
+}
+
+float ValueNoise3(float3 p)
+{
+    float3 cell = floor(p);
+    float3 f = frac(p);
+    f = f * f * (3.0f - 2.0f * f);
+
+    float n000 = Hash13(cell + float3(0.0f, 0.0f, 0.0f));
+    float n100 = Hash13(cell + float3(1.0f, 0.0f, 0.0f));
+    float n010 = Hash13(cell + float3(0.0f, 1.0f, 0.0f));
+    float n110 = Hash13(cell + float3(1.0f, 1.0f, 0.0f));
+    float n001 = Hash13(cell + float3(0.0f, 0.0f, 1.0f));
+    float n101 = Hash13(cell + float3(1.0f, 0.0f, 1.0f));
+    float n011 = Hash13(cell + float3(0.0f, 1.0f, 1.0f));
+    float n111 = Hash13(cell + float3(1.0f, 1.0f, 1.0f));
+
+    float nx00 = lerp(n000, n100, f.x);
+    float nx10 = lerp(n010, n110, f.x);
+    float nx01 = lerp(n001, n101, f.x);
+    float nx11 = lerp(n011, n111, f.x);
+    float nxy0 = lerp(nx00, nx10, f.y);
+    float nxy1 = lerp(nx01, nx11, f.y);
+    return lerp(nxy0, nxy1, f.z);
+}
+
+float Fbm3(float3 p)
+{
+    float sum = 0.0f;
+    float amplitude = 0.5f;
+    [unroll]
+    for (int i = 0; i < 3; ++i)
+    {
+        sum += amplitude * ValueNoise3(p);
+        p *= 2.03f;
+        amplitude *= 0.5f;
+    }
+    return sum;
 }
 
 float4 PS(VertexOut pin) : SV_Target
@@ -70,6 +123,12 @@ float4 PS(VertexOut pin) : SV_Target
 	float4 diffuseAlbedo = matData.DiffuseAlbedo;
 	float3 fresnelR0 = matData.FresnelR0;
 	float  roughness = matData.Roughness;
+
+    // Interpolating normal can unnormalize it, so renormalize it.
+    float3 normalW = normalize(pin.NormalW);
+
+    // Vector from point being lit to eye.
+    float3 toEyeW = normalize(gEyePosW - pin.PosW);
 
     // Ground gets subtle procedural mottling and worn tile seams without textures.
     if(gMiscUint4.x == 10)
@@ -98,19 +157,77 @@ float4 PS(VertexOut pin) : SV_Target
         diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb, float3(0.055f, 0.055f, 0.050f), pebble * 0.35f);
     }
 
-	// Interpolating normal can unnormalize it, so renormalize it.
-    float3 normalW = normalize(pin.NormalW);
-	
-    // Vector from point being lit to eye. 
-    float3 toEyeW = normalize(gEyePosW - pin.PosW);
+    // Blender-authored props get texture-free surface detail. gMiscUint4.y is
+    // the global toggle exposed on the F1 panel.
+    if(gMiscUint4.y != 0)
+    {
+        if(gMiscUint4.x == 12)
+        {
+            // Weathered stone with moss creeping over upward faces.
+            float mottle = Fbm3(pin.PosW * 0.55f);
+            diffuseAlbedo.rgb *= 0.72f + 0.55f * mottle;
+            float up = saturate(normalW.y);
+            float moss = smoothstep(0.55f, 0.95f, up) *
+                         smoothstep(0.35f, 0.70f, Fbm3(pin.PosW * 0.9f + 17.0f));
+            diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb,
+                                     float3(0.095f, 0.150f, 0.065f), moss * 0.55f);
+            roughness = saturate(roughness + 0.10f * moss);
+        }
+        else if(gMiscUint4.x == 13)
+        {
+            // Grain running along the trunk.
+            float stripes = 0.5f + 0.5f * sin(pin.PosW.y * 22.0f +
+                                              Fbm3(pin.PosW * 1.3f) * 4.0f);
+            diffuseAlbedo.rgb *= 0.72f + 0.35f * stripes;
+        }
+        else if(gMiscUint4.x == 14)
+        {
+            // Brushed metal: slightly polished, with worn specular at grazing angles.
+            diffuseAlbedo.rgb *= 0.92f + 0.12f * Fbm3(pin.PosW * 2.0f);
+            float wear = pow(1.0f - saturate(dot(normalW, toEyeW)), 3.0f);
+            fresnelR0 = saturate(fresnelR0 + 0.10f * wear);
+            roughness = saturate(roughness - 0.10f);
+        }
+        else if(gMiscUint4.x == 15)
+        {
+            // Old bone: fine pores and a yellowed tint.
+            float pores = Fbm3(pin.PosW * 6.0f);
+            diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb,
+                                     float3(0.62f, 0.56f, 0.38f), 0.22f);
+            diffuseAlbedo.rgb *= 0.85f + 0.25f * pores;
+        }
+        else if(gMiscUint4.x == 16)
+        {
+            // Coarse woven cloth.
+            float weaveA = sin((pin.PosW.x + pin.PosW.y) * 60.0f);
+            float weaveB = sin((pin.PosW.z + pin.PosW.y) * 60.0f);
+            diffuseAlbedo.rgb *= 0.88f + 0.10f * weaveA + 0.10f * weaveB;
+            roughness = saturate(roughness + 0.05f);
+        }
+    }
 
     // Light terms.
     float4 ambient = gAmbientLight*diffuseAlbedo;
 
+    // Directional shadow with a range guard: anything outside the shadow
+    // frustum is fully lit instead of sampling clamped/out-of-range depth.
+    // gShadowTransform already maps clip space to texture UV space.
+    float3 shadowFactor = float3(1.0f, 1.0f, 1.0f);
+    if(gShadowsEnabled != 0 && gSunShadowMapIndex != 0)
+    {
+        float3 shadowUV = pin.ShadowPosH.xyz / max(pin.ShadowPosH.w, 1e-6f);
+        if(shadowUV.x >= 0.0f && shadowUV.x <= 1.0f &&
+           shadowUV.y >= 0.0f && shadowUV.y <= 1.0f &&
+           shadowUV.z >= 0.0f && shadowUV.z <= 1.0f)
+        {
+            shadowFactor = float3(CalcShadowFactor(pin.ShadowPosH), 1.0f, 1.0f);
+        }
+    }
+
     const float shininess = (1.0f - roughness);
     Material mat = { diffuseAlbedo, fresnelR0, shininess };
     float4 directLight = ComputeLighting(gLights, mat, pin.PosW,
-        normalW, toEyeW);
+        normalW, toEyeW, shadowFactor);
 
     float4 litColor = ambient + directLight;
 

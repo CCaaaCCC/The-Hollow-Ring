@@ -13,11 +13,19 @@ class SurvivalGame
 public:
     static constexpr int MaxEnemies = 6;
     static constexpr int MaxZombies = 3;
+    static constexpr int MaxWardens = 3;
+    static constexpr int MaxLiches = 2;
+    static constexpr int MaxHexes = 4;
+    static constexpr int MaxPickups = 24;
     static constexpr int MaxFireballs = 12;
     static constexpr int MaxBolts = 4;
     static constexpr int MaxPylons = 6;
-    static constexpr int MaxEvents = 48;
+    static constexpr int MaxEvents = 128;
     static constexpr int MaxHealth = 3;
+
+    // Fixed-step simulation: frame-rate independent and reproducible.
+    static constexpr float FixedDt = 1.0f / 120.0f;
+    static constexpr int MaxSubSteps = 8;
 
     enum class RunState
     {
@@ -51,6 +59,69 @@ public:
         Recover
     };
 
+    enum class EnemyKind
+    {
+        Skull,
+        Warden,
+        Lich,
+        Boss
+    };
+
+    enum class WardenPhase
+    {
+        Spawning,
+        Stalk,
+        Windup,
+        Charge,
+        Recover
+    };
+
+    enum class LichPhase
+    {
+        Spawning,
+        Hover
+    };
+
+    // Purify is normal play; Choosing freezes the sim for the pylon shop.
+    // BossIntro / BossFight / Done are reserved for M7.
+    enum class GamePhase
+    {
+        Purify,
+        Choosing,
+        BossIntro,
+        BossFight,
+        Done
+    };
+
+    enum class BossState
+    {
+        Idle,
+        ChargeWindup,
+        Charge,
+        NovaWindup,
+        Recover
+    };
+
+    // Pylon shop upgrades; levels are per run.
+    enum class UpgradeKind
+    {
+        Blade,
+        Reach,
+        Bolt,
+        Dash,
+        Vitality,
+        Soul,
+        Guard,
+        Count
+    };
+
+    struct UpgradeOffer
+    {
+        bool Valid = false;
+        UpgradeKind Kind = UpgradeKind::Blade;
+        int Cost = 0;
+    };
+
     enum class EventType
     {
         ChargeStarted,
@@ -70,7 +141,35 @@ public:
         PylonDamaged,
         PylonDestroyed,
         GuardTriggered,
-        VictoryReached
+        VictoryReached,
+        BlockStarted,
+        BlockSuccess,
+        PerfectBlock,
+        FireballReflected,
+        UltimateCast,
+        UltimateHit,
+        WardenSpawned,
+        WardenWindup,
+        WardenCharge,
+        WardenHit,
+        WardenKilled,
+        LichSpawned,
+        LichCast,
+        HexSpawned,
+        HexExpired,
+        LichBoltFired,
+        LichKilled,
+        PickupCollected,
+        PickupExpired,
+        UpgradeOffered,
+        UpgradePurchased,
+        UpgradeSkipped,
+        BossIntro,
+        BossSpawned,
+        BossPhaseChanged,
+        BossAttack,
+        BossNova,
+        BossDefeated
     };
 
     struct Event
@@ -86,6 +185,9 @@ public:
     {
         float X = 0.0f;
         float Z = 0.0f;
+        // Previous fixed-step position, used by the renderer for interpolation.
+        float PrevX = 0.0f;
+        float PrevZ = 0.0f;
         float VelX = 0.0f;
         float VelZ = 0.0f;
         float Yaw = 0.0f;
@@ -93,6 +195,10 @@ public:
         float DashCooldown = 0.0f;
         float DashDirX = 0.0f;
         float DashDirZ = 1.0f;
+        bool Blocking = false;
+        float BlockCooldown = 0.0f;
+        float BlockHeldTime = 0.0f;
+        float SoulMeter = 0.0f;
     };
 
     struct Zombie
@@ -100,6 +206,8 @@ public:
         bool Active = false;
         float X = 0.0f;
         float Z = 0.0f;
+        float PrevX = 0.0f;
+        float PrevZ = 0.0f;
         float VelX = 0.0f;
         float VelZ = 0.0f;
         float Yaw = 0.0f;
@@ -117,6 +225,8 @@ public:
         bool Active = false;
         float X = 0.0f;
         float Z = 0.0f;
+        float PrevX = 0.0f;
+        float PrevZ = 0.0f;
         float VelX = 0.0f;
         float VelZ = 0.0f;
         float Yaw = 0.0f;
@@ -134,6 +244,89 @@ public:
         EnemyPhase Phase = EnemyPhase::Reposition;
     };
 
+    // Charging melee elite: stalks, telegraphs a line, then dashes straight.
+    struct Warden
+    {
+        bool Active = false;
+        float X = 0.0f;
+        float Z = 0.0f;
+        float PrevX = 0.0f;
+        float PrevZ = 0.0f;
+        float VelX = 0.0f;
+        float VelZ = 0.0f;
+        float Yaw = 0.0f;
+        float SpawnTimer = 0.0f;
+        float PhaseTimer = 0.0f;
+        float AttackCooldown = 0.0f;
+        float ChargeDirX = 0.0f;
+        float ChargeDirZ = 1.0f;
+        float HitFlash = 0.0f;
+        int Health = 4;
+        WardenPhase Phase = WardenPhase::Spawning;
+    };
+
+    // Floating caster: keeps its distance, drops cursed ground and lobs a
+    // slow ghost fire that can be parried.
+    struct Lich
+    {
+        bool Active = false;
+        float X = 0.0f;
+        float Z = 0.0f;
+        float PrevX = 0.0f;
+        float PrevZ = 0.0f;
+        float VelX = 0.0f;
+        float VelZ = 0.0f;
+        float Yaw = 0.0f;
+        float SpawnTimer = 0.0f;
+        float HexCooldown = 0.0f;
+        float BoltCooldown = 0.0f;
+        float HitFlash = 0.0f;
+        int Health = 3;
+        LichPhase Phase = LichPhase::Spawning;
+    };
+
+    // Cursed circle on the ground: 1.4 s warning, then 4 s of slow.
+    struct HexZone
+    {
+        bool Active = false;
+        float X = 0.0f;
+        float Z = 0.0f;
+        float Age = 0.0f;
+    };
+
+    // Soul shard dropped by kills; drifts to the knight inside the magnet ring.
+    struct Pickup
+    {
+        bool Active = false;
+        float X = 0.0f;
+        float Z = 0.0f;
+        float Age = 0.0f;
+    };
+
+    // Final boss: 30 HP, three health phases, a deterministic skill rotation.
+    struct Boss
+    {
+        bool Active = false;
+        float X = 0.0f;
+        float Z = 0.0f;
+        float PrevX = 0.0f;
+        float PrevZ = 0.0f;
+        float VelX = 0.0f;
+        float VelZ = 0.0f;
+        float Yaw = 0.0f;
+        int Health = 30;
+        int MaxHealth = 30;
+        int Phase = 1;
+        float SpawnTimer = 0.0f;
+        float HitFlash = 0.0f;
+        float AttackTimer = 1.5f;
+        float StateTimer = 0.0f;
+        int SkillCursor = 0;
+        float ChargeDirX = 0.0f;
+        float ChargeDirZ = 1.0f;
+        BossState State = BossState::Idle;
+    };
+
     struct Fireball
     {
         bool Active = false;
@@ -145,6 +338,11 @@ public:
         float VelZ = 0.0f;
         float Age = 0.0f;
         int Owner = -1;
+        // 0 = skull, 1 = lich. Kept separate from Owner so a parried lich bolt
+        // flies back at the caster instead of a same-index skull.
+        int OwnerKind = 0;
+        // A parried fireball flies back and can kill its caster.
+        bool Reflected = false;
     };
 
     // The knight's soul-fire projectile. Separate from the enemy fireball pool
@@ -206,6 +404,9 @@ public:
         int PylonHealth = 6;
         int GuardWaveZombies = 2;
         float ReinforceDelay = 4.0f;
+        // New content only; existing tier values above stay untouched (D12).
+        int WardenCount = 0;
+        int LichCount = 0;
     };
 
     static constexpr float ArenaRadius = 22.0f;
@@ -239,20 +440,143 @@ public:
     static constexpr float BoltRadius = 0.30f;
     static constexpr float BoltCooldownTime = 0.8f;
 
+    // Bladed parry: hold to guard the frontal 120 degrees.
+    static constexpr float BlockMoveScale = 0.45f;
+    static constexpr float BlockRadius = 1.9f;
+    static constexpr float BlockArcCos = 0.5f; // cos(60 degrees)
+    static constexpr float BlockCooldownTime = 0.9f;
+    static constexpr float PerfectBlockWindow = 0.18f;
+    static constexpr float ReflectedSpeedScale = 1.3f;
+
+    // Soul meter: kills and perfect parries fill it; a full meter casts a nova.
+    static constexpr float SoulMax = 1.0f;
+    static constexpr float SoulPerSkullKill = 0.16f;
+    static constexpr float SoulPerZombieKill = 0.28f;
+    static constexpr float SoulPerWardenKill = 0.34f;
+    static constexpr float SoulPerLichKill = 0.40f;
+    static constexpr float SoulPerPerfectBlock = 0.34f;
+    static constexpr float SoulPerPylon = 0.5f;
+    static constexpr float UltimateRadius = 9.0f;
+    static constexpr int UltimateDamage = 2;
+    static constexpr float UltimateInvulnTime = 0.6f;
+
     static constexpr float PylonRadius = 1.1f;
     static constexpr float PylonGuardRadius = 11.0f;
 
+    // Warden: stalk until close, telegraph for 0.7 s, dash 16 m/s for 0.9 s.
+    static constexpr float WardenSpawnTime = 0.8f;
+    static constexpr float WardenStalkSpeed = 3.1f;
+    static constexpr float WardenWindupTime = 0.7f;
+    static constexpr float WardenChargeSpeed = 16.0f;
+    static constexpr float WardenChargeMaxTime = 0.9f;
+    static constexpr float WardenRecoverTime = 1.2f;
+    static constexpr float WardenWallRecoverTime = 1.7f;
+    static constexpr float WardenChargeHitRadius = 1.15f;
+    static constexpr float WardenKnockback = 1.5f;
+    static constexpr float WardenChargeCooldown = 2.6f;
+    static constexpr int WardenHealth = 4;
+
+    // Lich: hovers at range, drops a curse every 4.5 s and lobs fire every 9 s.
+    static constexpr float LichSpawnTime = 1.2f;
+    static constexpr float LichHoverSpeed = 2.6f;
+    static constexpr float LichKeepMin = 13.0f;
+    static constexpr float LichKeepMax = 20.0f;
+    static constexpr float LichHexInterval = 4.5f;
+    static constexpr float LichBoltInterval = 9.0f;
+    static constexpr float LichBoltSpeed = 7.0f;
+    static constexpr int LichHealth = 3;
+
+    static constexpr float HexWarnTime = 1.4f;
+    static constexpr float HexActiveTime = 4.0f;
+    static constexpr float HexRadius = 3.2f;
+    static constexpr float HexSlowScale = 0.55f;
+
+    // Soul shards: kills drop a few, the knight vacuums them in.
+    static constexpr float PickupCollectRadius = 1.4f;
+    static constexpr float PickupMagnetRadius = 5.5f;
+    static constexpr float PickupMagnetSpeed = 9.0f;
+    static constexpr float PickupLifetime = 12.0f;
+    static constexpr int ShardsPerSkull = 1;
+    static constexpr int ShardsPerZombie = 2;
+    static constexpr int ShardsPerWarden = 4;
+    static constexpr int ShardsPerLich = 5;
+
+    // Shop prices: base + step per level already owned.
+    static constexpr int UpgradeBaseCost = 3;
+    static constexpr int UpgradeCostStep = 2;
+
+    // Final boss (M7).
+    static constexpr int BossMaxHealth = 24;
+    static constexpr float BossRadius = 1.7f;
+    static constexpr float BossSpeed = 2.0f;
+    static constexpr float BossIntroTime = 1.5f;
+    static constexpr float BossChargeWindup = 0.65f;
+    static constexpr float BossChargeSpeed = 15.0f;
+    static constexpr float BossChargeTime = 0.7f;
+    static constexpr float BossNovaWindup = 1.2f;
+    static constexpr float BossNovaRadius = 7.0f;
+    static constexpr float BossRecoverTime = 1.0f;
+    static constexpr int ScoreBossKill = 2000;
+
     static constexpr int ScoreZombieKill = 50;
     static constexpr int ScoreSkullKill = 30;
+    static constexpr int ScoreWardenKill = 80;
+    static constexpr int ScoreLichKill = 100;
     static constexpr int ScorePylonDestroyed = 500;
     static constexpr int ScoreVictoryBonus = 1000;
 
+    // Headless regression output. StateHash is an FNV-1a digest of every
+    // active entity so identical seeds + identical inputs reproduce it.
+    struct SimStats
+    {
+        int Kills = 0;
+        int PylonsDestroyed = 0;
+        int Hits = 0;
+        int BoltsFired = 0;
+        int MeleeSwings = 0;
+        int GuardRequests = 0;
+        int Guards = 0;
+        int Blocks = 0;
+        int Reflects = 0;
+        int Ultimates = 0;
+        int WardensKilled = 0;
+        int LichesKilled = 0;
+        int Shards = 0;
+        int Upgrades = 0;
+        int BossKills = 0;
+        int Score = 0;
+        float SurvivalTime = 0.0f;
+        bool Victory = false;
+        uint64_t StateHash = 14695981039346656037ull;
+    };
+
     SurvivalGame();
+
+    void SetSeed(uint32_t seed);
+    uint32_t GetSeed() const { return mSeed; }
 
     void ResetRun();
     void StartRun();
     void SetPaused(bool paused);
     void RestartRun();
+
+    // Runs the simulation without any window/GPU. autoPlay drives the input
+    // with a built-in bot that roams, fights and hunts ritual pylons.
+    SimStats RunHeadless(float seconds, float fixedDt, uint32_t seed,
+                         int preset, bool autoPlay);
+
+    // Headless test hook: injects a projectile into a free slot so parry and
+    // reflection behaviour can be asserted without a live enemy.
+    void SpawnTestFireball(float x, float z, float vx, float vz, int owner);
+
+    // Headless test hooks for the elite enemies: place them (already active)
+    // so charge/curse behaviour can be asserted without waiting for a tier.
+    void SpawnTestWarden(float x, float z);
+    void SpawnTestLich(float x, float z);
+
+    // Headless test hook: routes damage through the boss death path so phase
+    // transitions and boss victory can be asserted without a full duel.
+    void DamageTestBoss(int amount);
 
     void SetDifficultyPreset(DifficultyPreset preset) { mPreset = preset; }
     DifficultyPreset GetDifficultyPreset() const { return mPreset; }
@@ -263,11 +587,11 @@ public:
     void SetStaticColliders(std::vector<CircleCollider> colliders);
     void SetPylonSpots(std::vector<PylonSpot> spots);
 
-    // inputX/inputZ is a normalized world-space direction on the ground.
-    // dashRequested / meleeRequested / boltRequested are edge-triggered by the
-    // app. aimX/aimZ is the camera forward direction for the soul bolt.
-    void Update(float dt, float inputX, float inputZ, bool dashRequested,
-                bool meleeRequested, bool boltRequested, float aimX, float aimZ);
+    // Accumulates frame time and runs fixed steps. Edge-triggered inputs are
+    // consumed by the first sub-step only; blockHeld is level-triggered.
+    void Advance(float frameDt, float inputX, float inputZ, bool dashRequested,
+                 bool meleeRequested, bool boltRequested, bool blockHeld,
+                 bool ultimateRequested, float aimX, float aimZ);
 
     RunState GetState() const { return mState; }
     int GetHealth() const { return mHealth; }
@@ -290,8 +614,54 @@ public:
     int GetActiveZombieCount() const { return mActiveZombieCount; }
     const Zombie& GetZombie(int index) const { return mZombies[(size_t)index]; }
 
+    int GetActiveWardenCount() const { return mActiveWardenCount; }
+    const Warden& GetWarden(int index) const { return mWardens[(size_t)index]; }
+
+    int GetActiveLichCount() const { return mActiveLichCount; }
+    const Lich& GetLich(int index) const { return mLiches[(size_t)index]; }
+
+    const HexZone& GetHex(int index) const { return mHexes[(size_t)index]; }
+    bool IsSlowedByHex() const { return mHexSlow < 1.0f; }
+
+    const Pickup& GetPickup(int index) const { return mPickups[(size_t)index]; }
+
+    const Boss& GetBoss() const { return mBoss; }
+    Boss GetBossRender() const;
+    bool IsBossActive() const { return mBoss.Active; }
+
+    GamePhase GetPhase() const { return mPhase; }
+    int GetShards() const { return mShards; }
+    int GetMaxHealth() const { return mMaxHealth; }
+
+    // Pylon shop: offers are frozen while Choosing; buying applies immediately
+    // and can be repeated until shards run out.
+    int GetUpgradeLevel(UpgradeKind kind) const
+    {
+        return mUpgradeLevels[(int)kind];
+    }
+    int GetUpgradeCost(int slot) const;
+    const UpgradeOffer& GetUpgradeOffer(int slot) const
+    {
+        return mUpgradeOffers[(size_t)slot];
+    }
+    bool TryBuyUpgrade(int slot);
+    void ContinueShopping();
+
+    static const char* UpgradeName(UpgradeKind kind);
+    static const char* UpgradeDescription(UpgradeKind kind);
+
     const Bolt& GetBolt(int index) const { return mBolts[(size_t)index]; }
     int GetActiveBoltCount() const;
+
+    // Render-time interpolation (accumulator blend between fixed steps).
+    float GetRenderAlpha() const { return mAccumulator / FixedDt; }
+    Player GetPlayerRender() const;
+    Enemy GetEnemyRender(int index) const;
+    Zombie GetZombieRender(int index) const;
+    Warden GetWardenRender(int index) const;
+    Lich GetLichRender(int index) const;
+    Fireball GetFireballRender(int index) const;
+    Bolt GetBoltRender(int index) const;
 
     const Pylon& GetPylon(int index) const { return mPylons[(size_t)index]; }
     int GetPylonCount() const { return mActivePylonCount; }
@@ -302,10 +672,17 @@ public:
     float GetBoltCooldown01() const;
 
     bool IsDashing() const { return mPlayer.DashTime > 0.0f; }
+    bool IsBlocking() const { return mPlayer.Blocking; }
+    float GetBlockCharge01() const;
+    float GetSoulMeter01() const
+    {
+        const float t = mPlayer.SoulMeter / SoulMax;
+        return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+    }
     float GetDashCooldownRemaining() const { return mPlayer.DashCooldown; }
     float GetDashCharge01() const
     {
-        const float t = mPlayer.DashCooldown / DashCooldownTime;
+        const float t = mPlayer.DashCooldown / DashCooldownValue();
         return 1.0f - (t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t));
     }
 
@@ -316,6 +693,10 @@ public:
     int GetEventCount() const { return mEventCount; }
 
 private:
+    void Step(float dt, float inputX, float inputZ, bool dashRequested,
+              bool meleeRequested, bool boltRequested, bool blockHeld,
+              bool ultimateRequested, float aimX, float aimZ);
+
     Difficulty DifficultyAt(float time) const;
     // Daylight scales the skull windup so attacks are slower during the day.
     float EffectiveWindupTime() const;
@@ -330,6 +711,11 @@ private:
     void UpdatePlayer(float dt, float inputX, float inputZ);
     void UpdateEnemies(float dt);
     void UpdateZombies(float dt);
+    void UpdateWardens(float dt);
+    void UpdateLiches(float dt);
+    void UpdateHexes(float dt);
+    void UpdatePickups(float dt);
+    void UpdateBoss(float dt);
     void UpdateAttacks(float dt);
     void UpdateFireballs(float dt);
     void UpdateBolts(float dt);
@@ -343,6 +729,8 @@ private:
     bool TryDash(float dirX, float dirZ);
     bool TryMelee();
     bool TryFireBolt(float aimX, float aimZ);
+    bool TryUltimate();
+    void AddSoul(float amount);
     bool TryStartAttack(int enemyIndex);
     bool IsAttackAngleValid(int enemyIndex) const;
     void FireEnemyProjectile(int enemyIndex);
@@ -351,13 +739,46 @@ private:
 
     void KillSkull(int index, float x, float z);
     void KillZombie(int index, float x, float z);
+    void KillWarden(int index, float x, float z);
+    void KillLich(int index, float x, float z);
     void AddScore(int amount);
+
+    void ActivateWarden(int index);
+    void ActivateLich(int index);
+    void ResetWardenForSpawn(int index, float x, float z);
+    void ResetLichForSpawn(int index, float x, float z);
+    void SpawnLichBolt(int lichIndex);
+    void SteerAroundObstacles(float x, float z, float radius,
+                              float& dirX, float& dirZ) const;
+    void DropShards(float x, float z, int count);
+    void OpenShop();
+    void BeginBossIntro();
+    void SpawnBoss();
+    void ExecuteBossSkill();
+    void KillBoss();
+    void SpawnBossFireball(float angle, float speed);
+
+    // Upgrade-derived values keep the base constants untouched.
+    int MeleeDamageValue() const;
+    float MeleeRangeValue() const;
+    float MeleeArcCosValue() const;
+    float BoltCooldownValue() const;
+    float DashCooldownValue() const;
+    float BlockCooldownValue() const;
+    float PerfectBlockWindowValue() const;
 
     int FirstFreeEnemySlot() const;
     int FirstFreeZombieSlot() const;
+    int FirstFreeWardenSlot() const;
+    int FirstFreeLichSlot() const;
+    int FirstFreeHexSlot() const;
+    int FirstFreePickupSlot() const;
     int FirstFreeBolt() const;
     int CountActiveEnemies() const;
     int CountActiveZombies() const;
+    int CountActiveWardens() const;
+    int CountActiveLiches() const;
+    int CountSkullFireballs() const;
 
     void PushEvent(EventType type, int enemyIndex = -1,
                    float x = 0.0f, float z = 0.0f);
@@ -372,6 +793,12 @@ private:
     Player mPlayer;
     std::array<Enemy, MaxEnemies> mEnemies;
     std::array<Zombie, MaxZombies> mZombies;
+    std::array<Warden, MaxWardens> mWardens;
+    std::array<Lich, MaxLiches> mLiches;
+    std::array<HexZone, MaxHexes> mHexes;
+    std::array<Pickup, MaxPickups> mPickups;
+    Boss mBoss;
+    float mBossIntroTimer = 0.0f;
     std::array<Fireball, MaxFireballs> mFireballs;
     std::array<Bolt, MaxBolts> mBolts;
     std::array<Pylon, MaxPylons> mPylons;
@@ -382,10 +809,17 @@ private:
 
     int mActiveEnemyCount = 3;
     int mActiveZombieCount = 0;
+    int mActiveWardenCount = 0;
+    int mActiveLichCount = 0;
     int mActivePylonCount = 0;
     int mDestroyedPylonCount = 0;
     int mKillCount = 0;
     int mHealth = MaxHealth;
+    int mMaxHealth = MaxHealth;
+    int mShards = 0;
+    int mUpgradeLevels[(int)UpgradeKind::Count] = {};
+    UpgradeOffer mUpgradeOffers[3];
+    GamePhase mPhase = GamePhase::Purify;
     float mSurvivalTime = 0.0f;
     float mDayTime = 0.0f;
     float mScore = 0.0f;
@@ -399,7 +833,15 @@ private:
     float mMeleeCooldown = 0.0f;
     float mBoltCooldown = 0.0f;
     float mReinforceTimer = 0.0f;
+    // Elite respawns use their own delay: ordinary skull kills must not starve
+    // the warden/lich spawn loop, and elite kills must not pause skull waves.
+    float mEliteReinforceTimer = 0.0f;
     bool mNewBestScore = false;
+    float mAccumulator = 0.0f;
+    // Curse-circle movement penalty resolved once per fixed step.
+    float mHexSlow = 1.0f;
+    bool mHexBlocksDash = false;
+    uint32_t mSeed = 0x9E3779B9u;
 
     std::mt19937 mRng;
 };
