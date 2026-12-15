@@ -342,6 +342,41 @@ void ProceduralAudio::PlayUltimate()
     PlayOneShot(mUltimate, 0.0f, 1.0f);
 }
 
+void ProceduralAudio::PlayWardenCharge(float pan)
+{
+    PlayOneShot(mWardenCharge, pan, 0.90f);
+}
+
+void ProceduralAudio::PlayWardenDeath(float pan)
+{
+    PlayOneShot(mWardenDeath, pan, 0.95f);
+}
+
+void ProceduralAudio::PlayLichCast(float pan)
+{
+    PlayOneShot(mLichCast, pan, 0.80f);
+}
+
+void ProceduralAudio::PlayLichBolt(float pan)
+{
+    PlayOneShot(mLichBolt, pan, 0.70f);
+}
+
+void ProceduralAudio::PlayBossRoar()
+{
+    PlayOneShot(mBossRoar, 0.0f, 1.0f);
+}
+
+void ProceduralAudio::PlayBossPhase()
+{
+    PlayOneShot(mBossPhase, 0.0f, 0.95f);
+}
+
+void ProceduralAudio::PlayPickup(float pan)
+{
+    PlayOneShot(mPickup, pan, 0.55f);
+}
+
 void ProceduralAudio::PlayOneShot(const std::vector<int16_t>& data, float pan, float volume)
 {
     if (!mEnabled || data.empty())
@@ -349,9 +384,9 @@ void ProceduralAudio::PlayOneShot(const std::vector<int16_t>& data, float pan, f
 
     IXAudio2SourceVoice* voice = nullptr;
     IXAudio2SourceVoice* fallback = nullptr;
-    for (int i = 0; i < 8; ++i)
+    for (int i = 0; i < EffectVoiceCount; ++i)
     {
-        const int index = (mNextEffectVoice + i) % 8;
+        const int index = (mNextEffectVoice + i) % EffectVoiceCount;
         IXAudio2SourceVoice* candidate = mEffectVoices[index];
         if (candidate == nullptr)
             continue;
@@ -374,7 +409,7 @@ void ProceduralAudio::PlayOneShot(const std::vector<int16_t>& data, float pan, f
     if (voice == nullptr)
         return;
 
-    mNextEffectVoice = (mNextEffectVoice + 1) % 8;
+    mNextEffectVoice = (mNextEffectVoice + 1) % EffectVoiceCount;
 
     voice->Stop(0);
     voice->FlushSourceBuffers();
@@ -637,5 +672,134 @@ void ProceduralAudio::GenerateSounds()
                             std::min(1.0f, t / 0.4f) * std::exp(-t * 1.6f) * 0.10f;
         const float fade = std::min(1.0f, (1.5f - t) / 0.35f);
         return (boom + sub + crack + swell) * fade;
+    });
+
+    // Warden charge: armour grinding forward, then a metallic rush of air.
+    float wardenChargePhase = 0.0f;
+    mWardenCharge = makeBuffer(0.60f, [&](float t, int) -> float
+    {
+        const float n = std::min(1.0f, t / 0.60f);
+        // Low growl: a slowed saw that slides down as the mass accelerates.
+        const float growlFreq = 78.0f - 26.0f * n;
+        wardenChargePhase += TwoPi * growlFreq / (float)SampleRate;
+        const float saw = std::fmod(wardenChargePhase / TwoPi, 1.0f) * 2.0f - 1.0f;
+        // Plate rattle: band-passed noise gated by a fast tremolo.
+        noise = 0.86f * noise + 0.14f * noiseDist(rng);
+        const float tremolo = 0.5f + 0.5f * std::sin(TwoPi * 23.0f * t);
+        const float plates = noise * tremolo * 0.24f;
+        // Air rush that peaks in the middle of the dash.
+        const float rush = noise * std::sin(Pi * n) * 0.30f;
+        const float envelope = std::min(1.0f, t / 0.05f) *
+                               std::min(1.0f, (0.60f - t) / 0.16f);
+        return (0.30f * saw + plates + rush) * envelope;
+    });
+
+    // Warden death: a full harness of plate collapsing.
+    mWardenDeath = makeBuffer(1.20f, [&](float t, int) -> float
+    {
+        noise = 0.80f * noise + 0.20f * noiseDist(rng);
+        const float impact = std::sin(TwoPi * 46.0f * t) * std::exp(-t * 6.0f) * 0.55f;
+        // Several detuned clangs with staggered decays = plate falling apart.
+        float clangs = 0.0f;
+        const float partials[4] = { 233.0f, 371.0f, 587.0f, 941.0f };
+        for (int i = 0; i < 4; ++i)
+        {
+            const float delay = 0.045f * (float)i;
+            if (t < delay)
+                continue;
+            const float local = t - delay;
+            clangs += std::sin(TwoPi * partials[i] * local) *
+                      std::exp(-local * (9.0f + 3.0f * (float)i)) * 0.12f;
+        }
+        const float debris = noise * std::exp(-t * 4.5f) * 0.20f;
+        return impact + clangs + debris;
+    });
+
+    // Lich cast: a rising reversed swell punctuated by a whispered chord.
+    float lichSwellPhase = 0.0f;
+    mLichCast = makeBuffer(0.85f, [&](float t, int) -> float
+    {
+        const float n = std::min(1.0f, t / 0.85f);
+        const float swellFreq = 190.0f + 520.0f * n * n;
+        lichSwellPhase += TwoPi * swellFreq / (float)SampleRate;
+        noise = 0.90f * noise + 0.10f * noiseDist(rng);
+        const float swell = std::sin(lichSwellPhase) * n * n * 0.16f;
+        const float chord =
+            (std::sin(TwoPi * 311.1f * t) + 0.7f * std::sin(TwoPi * 466.2f * t) +
+             0.5f * std::sin(TwoPi * 622.3f * t)) * std::exp(-t * 3.2f) * 0.10f;
+        const float whisper = noise * std::min(1.0f, t / 0.3f) * 0.10f;
+        const float fade = std::min(1.0f, (0.85f - t) / 0.18f);
+        return (swell + chord + whisper) * fade;
+    });
+
+    // Lich ghost fire: a hollow wailing projectile rather than a fire hiss.
+    float lichBoltPhase = 0.0f;
+    mLichBolt = makeBuffer(0.52f, [&](float t, int) -> float
+    {
+        const float n = std::min(1.0f, t / 0.52f);
+        const float wailFreq = 620.0f - 260.0f * n +
+                               18.0f * std::sin(TwoPi * 6.0f * t);
+        lichBoltPhase += TwoPi * wailFreq / (float)SampleRate;
+        noise = 0.84f * noise + 0.16f * noiseDist(rng);
+        const float wail = std::sin(lichBoltPhase) * 0.20f;
+        const float ghost = noise * std::exp(-t * 6.0f) * 0.14f;
+        const float envelope = std::min(1.0f, t / 0.03f) *
+                               std::min(1.0f, (0.52f - t) / 0.20f);
+        return (wail + ghost) * envelope;
+    });
+
+    // Boss roar: sub-bass swell with a ragged upper harmonic layer.
+    float bossRoarPhase = 0.0f;
+    float bossGritPhase = 0.0f;
+    mBossRoar = makeBuffer(1.70f, [&](float t, int) -> float
+    {
+        const float n = std::min(1.0f, t / 1.70f);
+        const float baseFreq = 46.0f + 12.0f * std::sin(TwoPi * 1.7f * t) -
+                               10.0f * n;
+        bossRoarPhase += TwoPi * baseFreq / (float)SampleRate;
+        bossGritPhase += TwoPi * baseFreq * 3.02f / (float)SampleRate;
+        const float sub = std::sin(bossRoarPhase) * 0.42f;
+        const float grit = std::sin(bossGritPhase) * 0.10f;
+        noise = 0.92f * noise + 0.08f * noiseDist(rng);
+        const float rasp = noise * 0.13f;
+        // Slow attack, long body, tail off at the end.
+        const float attack = std::min(1.0f, t / 0.22f);
+        const float fade = std::min(1.0f, (1.70f - t) / 0.55f);
+        return (sub + grit + rasp) * attack * fade;
+    });
+
+    // Boss phase change: an ascending two-tone surge with a metallic edge.
+    mBossPhase = makeBuffer(0.95f, [&](float t, int) -> float
+    {
+        const float n = std::min(1.0f, t / 0.95f);
+        const float rootFreq = 130.8f * (1.0f + 0.35f * n);
+        const float chord =
+            (std::sin(TwoPi * rootFreq * t) +
+             0.65f * std::sin(TwoPi * rootFreq * 1.5f * t) +
+             0.45f * std::sin(TwoPi * rootFreq * 2.0f * t)) * 0.18f;
+        noise = 0.75f * noise + 0.25f * noiseDist(rng);
+        const float shiver = noise * std::exp(-t * 5.0f) * 0.14f;
+        const float envelope = std::min(1.0f, t / 0.06f) *
+                               std::min(1.0f, (0.95f - t) / 0.30f);
+        return (chord + shiver) * envelope;
+    });
+
+    // Soul shard pickup: a short bright two-note chime.
+    mPickup = makeBuffer(0.26f, [&](float t, int) -> float
+    {
+        float sum = 0.0f;
+        const float notes[2] = { 1318.5f, 1975.5f };
+        for (int i = 0; i < 2; ++i)
+        {
+            const float delay = 0.055f * (float)i;
+            if (t < delay)
+                continue;
+            const float local = t - delay;
+            sum += std::sin(TwoPi * notes[i] * local) *
+                   std::exp(-local * (22.0f + 8.0f * (float)i)) * 0.16f;
+        }
+        noise = 0.35f * noise + 0.65f * noiseDist(rng);
+        sum += noise * std::exp(-t * 90.0f) * 0.10f;
+        return sum;
     });
 }

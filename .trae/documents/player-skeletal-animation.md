@@ -477,7 +477,7 @@ PlayerAnimState mPlayerAnim;
 * `README.md`：
   * 「替换玩家模型」与「限制」章节改为骨骼蒙皮说明；补充 `Models/player_skinned/`、`player_rig.txt` 格式、6 个片段、重新生成命令。
   * 移除「玩家骑士……都是静态网格（无骨骼动画）」的过时描述（僵尸/道具仍为静态）。
-* `CODEBUDDY.md`：
+* `AGENTS.md`（原开发指南）：
   * 在 demo 描述中补充蒙皮渲染路径（Skinned 层、b2 骨骼 CB、`BasicLit.hlsl` 的 `SKINNED` 分支）。
   * 在资产管线说明中补充 Blender 骨架/动画与 `glb_to_model.py` 的蒙皮输出。
 

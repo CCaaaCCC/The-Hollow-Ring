@@ -95,6 +95,9 @@ public:
     LitShapesApp& operator=(const LitShapesApp& rhs) = delete;
     ~LitShapesApp();
 
+    // Frames in flight; also the number of GPU timestamp slots.
+    static constexpr int FrameResourceCount = 3;
+
     virtual bool Initialize() override;
     virtual LRESULT MsgProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) override;
 
@@ -167,6 +170,22 @@ private:
     void CreateShadowMap();
     void DrawShadowPass();
 
+    // M10-1: Low (no bloom/shadows), Medium (bloom + 2048 shadow map) and
+    // High (bloom + 4096 shadow map) presets.
+    enum class QualityPreset
+    {
+        Low = 0,
+        Medium,
+        High
+    };
+    void ApplyQualityPreset(QualityPreset preset, bool save);
+    void ApplyShadowMapSize(UINT size);
+
+    // M0-1: GPU timings from D3D12 timestamp queries (no external tooling).
+    void CreateGpuTimers();
+    void ReadGpuTimings();
+    float GpuFrameMs() const { return mGpuFrameMs; }
+
     void SyncGameToRenderItems(float dt);
     void UpdateSkyVisuals();
     void UpdatePlayerVisuals(float dt);
@@ -186,7 +205,6 @@ private:
     void UpdatePylonVisuals();
     void UpdateSlashVisual();
     void UpdateDefenseVisuals();
-    void UpdateChargeVisuals();
     void ProcessGameEvents();
 
     void StartGame();
@@ -346,12 +364,24 @@ private:
     float mBloomThreshold = 0.90f;
     float mExposure = 1.00f;
 
-    static constexpr UINT ShadowMapSize = 2048;
+    static constexpr UINT DefaultShadowMapSize = 2048;
+    UINT mShadowMapSize = DefaultShadowMapSize;
     Microsoft::WRL::ComPtr<ID3D12Resource> mShadowMap;
     uint32_t mShadowMapSrv = 0;
     bool mShadowsEnabled = true;
     bool mDebugShadowMap = false;
     bool mProceduralMaterials = true;
+    QualityPreset mQuality = QualityPreset::Medium;
+
+    // GPU timestamp queries: two timestamps per frame resource, resolved into
+    // a readback buffer and picked up once that frame slot is reused.
+    static constexpr int GpuTimestampsPerFrame = 2;
+    Microsoft::WRL::ComPtr<ID3D12QueryHeap> mGpuQueryHeap;
+    Microsoft::WRL::ComPtr<ID3D12Resource> mGpuTimingReadback;
+    UINT64 mGpuTimestampFrequency = 0;
+    float mGpuFrameMs = 0.0f;
+    bool mGpuTimingActive = false;
+    bool mShowGpuTiming = true;
 
     PerPassCB mMainPassCB;
     DirectX::XMFLOAT4X4 mView = MathHelper::Identity4x4();
@@ -389,6 +419,52 @@ private:
     float mDaylight = 1.0f;
     DirectX::XMFLOAT3 mToSun = { 0.0f, 1.0f, 0.0f };
     DirectX::XMFLOAT4 mClearColor = { 0.520f, 0.580f, 0.680f, 1.0f };
+
+    // M9-2: prop collision radii (metres) that used to be inline literals in
+    // BuildArena() / BuildGraveyard(). Exposed in the F1 panel.
+    struct PropTuning
+    {
+        float Tree = 0.55f;
+        float Crypt = 3.4f;
+        float Obelisk = 0.85f;
+        float Pillar = 0.95f;
+        float Cross = 0.5f;
+        float Fence = 1.5f;
+        float Lantern = 0.45f;
+        float Headstone = 0.45f;
+    };
+    PropTuning mPropTuning;
+
+    // M9-2: day/night lighting keys. Dusk is a Gaussian bump around daylight
+    // 0.5 whose width is DuskWidth.
+    struct DayNightKeys
+    {
+        // Ambient sky/bounce light: night and day endpoints.
+        DirectX::XMFLOAT4 AmbientNight = { 0.100f, 0.115f, 0.160f, 1.0f };
+        DirectX::XMFLOAT4 AmbientDay = { 0.660f, 0.700f, 0.780f, 1.0f };
+        // Directional (sun by day, mirrored moon at night) intensity.
+        DirectX::XMFLOAT4 DirNight = { 0.55f, 0.60f, 0.78f, 0.0f };
+        DirectX::XMFLOAT4 DirDay = { 1.65f, 1.55f, 1.35f, 0.0f };
+        DirectX::XMFLOAT4 DirDuskTint = { 1.40f, 0.72f, 0.40f, 0.0f };
+        float DuskWidth = 0.22f;
+        float DuskLightBlend = 0.5f;
+        // Fog colour endpoints, dusk tint and the purify (pylon) drift.
+        DirectX::XMFLOAT4 FogNight = { 0.012f, 0.016f, 0.030f, 1.0f };
+        DirectX::XMFLOAT4 FogDay = { 0.520f, 0.580f, 0.680f, 1.0f };
+        DirectX::XMFLOAT4 FogDusk = { 0.550f, 0.300f, 0.180f, 1.0f };
+        float DuskFogBlend = 0.6f;
+        DirectX::XMFLOAT4 FogPurify = { 0.66f, 0.68f, 0.74f, 1.0f };
+        float PurifyFogBlend = 0.32f;
+        float FogStartBase = 18.0f;
+        float FogStartDay = 12.0f;
+        float FogStartPurify = 5.0f;
+        float FogRangeBase = 50.0f;
+        float FogRangeDay = 60.0f;
+        float FogRangePurify = 18.0f;
+        // Night exposure lift applied in the composite pass.
+        float NightExposureLift = 1.0f;
+    };
+    DayNightKeys mDayKeys;
 
     uint32_t mCurrentSeed = 0;
     bool mTWasDown = false;

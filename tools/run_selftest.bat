@@ -1,6 +1,7 @@
 @echo off
 rem Runs the headless regression matrix: 3 presets x 3 seeds.
-rem Every case must print DETERMINISM / BLOCKTEST / M5TEST / M6M7TEST = PASS.
+rem Every case must print DETERMINISM / BLOCKTEST / INPUTTEST / M5TEST /
+rem M6M7TEST / THRESHOLDS = PASS (THRESHOLDS carries the M9-3 bounds).
 setlocal EnableDelayedExpansion
 chcp 65001 >nul
 
@@ -22,7 +23,7 @@ for %%P in (0 1 2) do (
         "%EXE%" --selftest --seed=%%S --preset=%%P > "!LOG!" 2>&1
         if errorlevel 1 set "FAIL=1"
         echo ---- preset=%%P seed=%%S ----
-        findstr /C:"kills=" /C:"DETERMINISM" /C:"BLOCKTEST" /C:"M5TEST" /C:"M6M7TEST" "!LOG!"
+        findstr /C:"kills=" /C:"DETERMINISM" /C:"BLOCKTEST" /C:"INPUTTEST" /C:"M5TEST" /C:"M6M7TEST" /C:"THRESHOLDS" "!LOG!"
     )
 )
 

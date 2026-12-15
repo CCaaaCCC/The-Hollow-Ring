@@ -83,7 +83,8 @@ public:
     };
 
     // Purify is normal play; Choosing freezes the sim for the pylon shop.
-    // BossIntro / BossFight / Done are reserved for M7.
+    // BossIntro spawns the Hollow King, BossFight is the duel, and Done is
+    // reached when the boss is defeated.
     enum class GamePhase
     {
         Purify,
@@ -303,7 +304,12 @@ public:
         float Age = 0.0f;
     };
 
-    // Final boss: 30 HP, three health phases, a deterministic skill rotation.
+    // Final boss: three health phases and a deterministic skill rotation.
+    // One constant feeds the default HP, SpawnBoss() and the UI.
+    static constexpr int BossMaxHealth = 24;
+    // The simulation gate and ActorVisuals must use the same rise duration.
+    static constexpr float BossRiseTime = 0.9f;
+
     struct Boss
     {
         bool Active = false;
@@ -314,8 +320,8 @@ public:
         float VelX = 0.0f;
         float VelZ = 0.0f;
         float Yaw = 0.0f;
-        int Health = 30;
-        int MaxHealth = 30;
+        int Health = BossMaxHealth;
+        int MaxHealth = BossMaxHealth;
         int Phase = 1;
         float SpawnTimer = 0.0f;
         float HitFlash = 0.0f;
@@ -338,8 +344,9 @@ public:
         float VelZ = 0.0f;
         float Age = 0.0f;
         int Owner = -1;
-        // 0 = skull, 1 = lich. Kept separate from Owner so a parried lich bolt
-        // flies back at the caster instead of a same-index skull.
+        // 0 = skull, 1 = lich, 2 = boss. Kept separate from Owner so a
+        // parried lich bolt flies back at the caster instead of a same-index
+        // skull.
         int OwnerKind = 0;
         // A parried fireball flies back and can kill its caster.
         bool Reflected = false;
@@ -407,6 +414,50 @@ public:
         // New content only; existing tier values above stay untouched (D12).
         int WardenCount = 0;
         int LichCount = 0;
+    };
+
+    // M9-2: behaviour-shape knobs that used to be literals inside the update
+    // loops. Difficulty curves live in DifficultyAt() and must not be changed
+    // here (D12); this struct only centralises formation, aim and spawn layout.
+    struct Tuning
+    {
+        // Skull formation.
+        float FormationRadiusNear = 12.0f;
+        float FormationRadiusFar = 14.0f;
+        int FormationRadiusSplit = 4;
+        float FormationDrift = 0.09f;
+        float FormationSwayAmount = 0.12f;
+        float FormationSwaySpeed = 0.6f;
+        // Flanking lanes used when the knight is moving.
+        float FlankSpeedThreshold = 2.0f;
+        float FlankLaneNear = 0.55f;
+        float FlankLaneStep = 0.45f;
+        // Ranged attackers back off inside this radius.
+        float BackoffDistance = 6.0f;
+
+        // Fireball attack band and bearing spread.
+        float AttackBandMin = 8.0f;
+        float AttackBandMax = 15.0f;
+        float AttackBearingMinDegrees = 60.0f;
+        float AttackBearingMaxDegrees = 150.0f;
+        float AimSpreadDegrees = 3.0f;
+
+        // Spawn placement (P7 hard floors are enforced separately).
+        float SpawnRadiusMin = 17.0f;
+        float SpawnRadiusMax = 19.0f;
+        float SpawnPlayerClearance = 12.0f;
+        float SpawnEnemyClearance = 5.0f;
+        float SpawnHardFloor = 11.0f;
+        float SpawnAttempts = 32.0f;
+
+        // Risen approach sway.
+        float ZombieSwayAmount = 0.25f;
+        float ZombieSwaySpeed = 1.3f;
+
+        // Warden engagement band.
+        float WardenEngageMin = 2.0f;
+        float WardenEngageMax = 12.0f;
+        float WardenLeadTime = 0.18f;
     };
 
     static constexpr float ArenaRadius = 22.0f;
@@ -506,7 +557,6 @@ public:
     static constexpr int UpgradeCostStep = 2;
 
     // Final boss (M7).
-    static constexpr int BossMaxHealth = 24;
     static constexpr float BossRadius = 1.7f;
     static constexpr float BossSpeed = 2.0f;
     static constexpr float BossIntroTime = 1.5f;
@@ -555,6 +605,15 @@ public:
     void SetSeed(uint32_t seed);
     uint32_t GetSeed() const { return mSeed; }
 
+    // M9-2: centralised behaviour tunables (surfaced in the F1 panel).
+    const Tuning& GetTuning() const { return mTuning; }
+    Tuning& MutableTuning() { return mTuning; }
+    // Keeps paired min/max knobs ordered. The F1 panel edits MutableTuning()
+    // directly, so it must call ClampTuning() as well as SetTuning().
+    static Tuning SanitizeTuning(Tuning tuning);
+    void ClampTuning();
+    void SetTuning(const Tuning& tuning) { mTuning = SanitizeTuning(tuning); }
+
     void ResetRun();
     void StartRun();
     void SetPaused(bool paused);
@@ -568,6 +627,10 @@ public:
     // Headless test hook: injects a projectile into a free slot so parry and
     // reflection behaviour can be asserted without a live enemy.
     void SpawnTestFireball(float x, float z, float vx, float vz, int owner);
+
+    // Headless test hook: injects a player bolt so boss-intro cleanup can be
+    // asserted without aiming the camera.
+    void SpawnTestBolt(float x, float z, float vx, float vz);
 
     // Headless test hooks for the elite enemies: place them (already active)
     // so charge/curse behaviour can be asserted without waiting for a tier.
@@ -827,11 +890,18 @@ private:
     float mInvulnerableTimer = 0.0f;
     float mHitFlash = 0.0f;
     float mFormationAngle = 0.0f;
+    Tuning mTuning;
     float mAttackStartCooldown = 0.0f;
     float mGlobalFireCooldown = 0.0f;
     float mAttackSilence = 0.0f;
     float mMeleeCooldown = 0.0f;
     float mBoltCooldown = 0.0f;
+    // Edge-triggered inputs are latched until a fixed step consumes them.
+    // The render loop can run above 120 Hz, where many frames execute no step.
+    bool mPendingDash = false;
+    bool mPendingMelee = false;
+    bool mPendingBolt = false;
+    bool mPendingUltimate = false;
     float mReinforceTimer = 0.0f;
     // Elite respawns use their own delay: ordinary skull kills must not starve
     // the warden/lich spawn loop, and elite kills must not pause skull waves.

@@ -7,7 +7,7 @@
 
 ## 一、文档核对结论
 
-README.md 与 CODEBUDDY.md 整体与代码高度一致（数值表、构建流程、根签名、矩阵约定、音效、FAQ 等逐条核对无误）。发现并修正 5 处陈旧/不准确内容：
+README.md 与当时的 CODEBUDDY.md（现已由 AGENTS.md 取代）整体与代码高度一致（数值表、构建流程、根签名、矩阵约定、音效、FAQ 等逐条核对无误）。发现并修正 5 处陈旧/不准确内容：
 
 | # | 位置 | 问题 | 处理 |
 |---|---|---|---|
@@ -15,7 +15,7 @@ README.md 与 CODEBUDDY.md 整体与代码高度一致（数值表、构建流�
 | 2 | README 规则与节奏 | "全部数值集中在 SurvivalGame.h 与 DifficultyAt()" 与后文调参建议自相矛盾；编队半径、攻击距离带、方位夹角等硬编码在 .cpp | 改为准确的分布说明 |
 | 3 | README 架构说明 | 同 #1，`AttackDirector` 符号引用 | 改为 "UpdateAttacks() 内联实现" |
 | 4 | README 修改敌人数 | "调整 HUD 中的 x / 6" 已过时，HUD 自动取自 `SurvivalGame::MaxEnemies` | 改为"无需手动调整" |
-| 5 | CODEBUDDY Build | "d3d12SDKLayers.dll next to the exe" 不准确，实际复制到 `bin/D3D12/` | 修正路径描述 |
+| 5 | 旧开发指南构建说明（现归入 AGENTS.md） | "d3d12SDKLayers.dll next to the exe" 不准确，实际复制到 `bin/D3D12/` | 修正路径描述 |
 
 ---
 

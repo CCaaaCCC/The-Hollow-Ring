@@ -45,6 +45,16 @@ public:
     void PlayReflect(float pan);
     void PlayUltimate();
 
+    // M10-2: dedicated voices for the elite enemies and the boss so they are
+    // audibly distinct from skulls, the risen and the pylon effects.
+    void PlayWardenCharge(float pan);
+    void PlayWardenDeath(float pan);
+    void PlayLichCast(float pan);
+    void PlayLichBolt(float pan);
+    void PlayBossRoar();
+    void PlayBossPhase();
+    void PlayPickup(float pan);
+
 private:
     void Shutdown();
     void GenerateSounds();
@@ -59,7 +69,8 @@ private:
     IXAudio2MasteringVoice* mMasteringVoice = nullptr;
     IXAudio2SourceVoice* mAmbientVoice = nullptr;
     IXAudio2SourceVoice* mChargeVoices[2] = {};
-    IXAudio2SourceVoice* mEffectVoices[8] = {};
+    static constexpr int EffectVoiceCount = 12;
+    IXAudio2SourceVoice* mEffectVoices[EffectVoiceCount] = {};
 
     int mChargeEnemy[2] = { -1, -1 };
     int mNextEffectVoice = 0;
@@ -84,4 +95,11 @@ private:
     std::vector<int16_t> mPerfectBlock;
     std::vector<int16_t> mReflect;
     std::vector<int16_t> mUltimate;
+    std::vector<int16_t> mWardenCharge;
+    std::vector<int16_t> mWardenDeath;
+    std::vector<int16_t> mLichCast;
+    std::vector<int16_t> mLichBolt;
+    std::vector<int16_t> mBossRoar;
+    std::vector<int16_t> mBossPhase;
+    std::vector<int16_t> mPickup;
 };

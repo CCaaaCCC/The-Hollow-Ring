@@ -172,10 +172,10 @@
 
 ### H. 文档同步
 
-文件：[README.md](file:///d:/3d_projects/02/README.md)、[CODEBUDDY.md](file:///d:/3d_projects/02/CODEBUDDY.md)
+文件：[README.md](file:///d:/3d_projects/02/README.md)、[AGENTS.md](file:///d:/3d_projects/02/AGENTS.md)
 
 - README：新增"昼夜循环"章节（120s 周期、时段表、白天削弱数值表、骷髅透明度规则）；更新"项目结构/已知限制"（户外墓园、骑士模型、模型来源与 CC0 许可声明、`tools/` 目录）；更新操作说明中无变化。
-- CODEBUDDY.md：更新"Current demo"段落（昼夜系统、`gSkyParams` 复用说明、`InstanceData.Alpha`、player.txt 加载与回退路径）。
+- AGENTS.md（原开发指南）：更新"Current demo"段落（昼夜系统、`gSkyParams` 复用说明、`InstanceData.Alpha`、player.txt 加载与回退路径）。
 
 ## 五、关键数值总表
 

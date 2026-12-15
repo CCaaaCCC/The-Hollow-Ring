@@ -171,10 +171,10 @@
 
 ### K. 文档
 
-文件：[README.md](file:///d:/3d_projects/02/README.md)、[CODEBUDDY.md](file:///d:/3d_projects/02/CODEBUDDY.md)
+文件：[README.md](file:///d:/3d_projects/02/README.md)、[AGENTS.md](file:///d:/3d_projects/02/AGENTS.md)
 
 - README：操作表加 Shift；"规则与节奏"换 5 档表 + 僵尸规则（接触 1.25m、击退 2.4s 冷却、白天 ×0.72 速度）+ 冲刺数值；项目结构加 `tools/blender_assets.py`、`Models/props/`、`Models/zombie/`；"美术资源"改为全部 Blender 程序化自产（移除/保留旧骑士署名说明其已被替换）；"已知限制"更新（玩家有冲刺；僵尸不可击杀只能风筝；火球越界会爆炸）。
-- CODEBUDDY.md：Current demo 段补冲刺/僵尸/道具管线/震屏与粒子反馈。
+- AGENTS.md（原开发指南）：Current demo 段补冲刺/僵尸/道具管线/震屏与粒子反馈。
 
 ## 五、关键数值总表
 

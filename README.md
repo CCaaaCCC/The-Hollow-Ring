@@ -4,7 +4,7 @@
 
 项目源自 Frank Luna《Introduction to 3D Game Programming with DirectX 12》风格的示例框架，`Common/` 是可复用的应用与渲染基础设施，`Demos/C8_LitShapes/` 是当前完整游戏。全部场景模型（骑士、僵尸、墓碑、十字架、枯树、陵墓、铁栅栏、方尖碑、石灯笼、仪式石柱、仪式柱）都由 `tools/blender_assets.py` 在 Blender 中程序化建模，仓库不依赖任何外部美术下载。
 
-更具体的引擎约定和构建注意事项见 [CODEBUDDY.md](CODEBUDDY.md)。
+更具体的开发规范、构建命令和回归流程见 [AGENTS.md](AGENTS.md)。
 
 ---
 
@@ -285,7 +285,17 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 ├─ Common/                      共享 D3D12 应用框架与工具
 ├─ Demos/
 │  └─ C8_LitShapes/
-│     ├─ LitShapesApp.h/.cpp    游戏整合：相机、输入、场景、战斗/仪式柱/Boss/商店渲染池、HUD、小地图、昼夜光照
+│     ├─ LitShapesApp.h         游戏类声明（成员、池、调参结构体）
+│     ├─ LitShapesApp.cpp       入口：WinMain、Initialize、每帧 Update/Draw、--selftest
+│     ├─ AppInternal.h          拆分后的内部共享助手（噪声/发光分组识别/UI 缩放/名称表）
+│     ├─ Pipeline.cpp           根签名、PSO、Shader/输入布局、FrameResource、描述符堆
+│     ├─ PostProcess.cpp        HDR 离屏目标、Bloom、合成、阴影贴图、画质档、GPU 计时
+│     ├─ SceneBuilder.cpp       材质、竞技场、墓园、天穹、仪式柱落位、模型实例与碰撞体
+│     ├─ RenderPools.cpp        所有渲染池构建与实例化绘制
+│     ├─ VisualSync.cpp         相机、输入、per-object/材质/PassCB 上传、玩家与天空同步
+│     ├─ ActorVisuals.cpp       敌人/投射物/仪式柱/特效的可视同步与拖尾粒子
+│     ├─ Hud.cpp                ImGui 菜单、HUD、小地图、商店、Boss 血条、F1 面板
+│     ├─ GameFlow.cpp           开局/重开/暂停/热键/事件分派/设置与成绩读写
 │     ├─ SurvivalGame.h/.cpp    纯 CPU 游戏模拟，不依赖 D3D12（战斗、碰撞、仪式柱、商店、Boss、昼夜与白天削弱）
 │     ├─ ProceduralAudio.h/.cpp XAudio2 程序化音效
 │     ├─ FrameResource.h/.cpp   每帧命令分配器、上传缓冲和 fence
@@ -309,7 +319,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 ├─ bin/                         运行时目录：exe、Shader、模型、Agility SDK DLL
 ├─ build_C8.bat
 ├─ fix_toolset.ps1
-└─ CODEBUDDY.md
+└─ AGENTS.md                     AI 与开发者共同遵循的项目规范
 ```
 
 ### 运行时目录
@@ -487,8 +497,9 @@ Debug 构建会为运行时编译的 Shader 写入 `bin\HLSL PDB\`。
 
 - 启动时合成 22050 Hz / 16-bit / mono PCM
 - 环境低鸣、充能、发射、受击、死亡全部为运行时生成
-- 最多 2 个并发充能 voice 和 8 个一次性效果 voice
+- 最多 2 个并发充能 voice 和 12 个一次性效果 voice
 - 根据敌人相对相机右侧的方向做左右声像
+- 墓卫（护甲摩擦 + 铁板坍塌）、巫妖（上扬涌音 + 幽魂啸叫）、Boss（次低频咆哮 + 阶段推进音）与魂火碎片拾取各有专属音色（M10-2）
 - 初始化失败或无音频设备时自动静音，游戏继续运行
 
 没有 WAV/MP3 资产需要复制。
@@ -505,8 +516,10 @@ Debug 构建会为运行时编译的 Shader 写入 `bin\HLSL PDB\`。
 - `SurvivalGame::DifficultyAt()`：难度阶段、骷髅/僵尸数量、火球速度、瞄准提前量、冷却、同时蓄力数，以及三档预设的时间轴与倍率（`SetDifficultyPreset()`）
 - `LitShapesApp::UpdateImgui()` 的 Ready 分支：启动菜单文案、难度说明与最佳成绩显示
 - `SurvivalGame::GetDaylightFactor()`：昼夜时段划分；白天倍率在 `EffectiveWindupTime()`、`FireEnemyProjectile()` 与 `UpdateZombies()` 中
-- `SurvivalGame::UpdateEnemies()`：编队半径、转向速度、蓄力期移动倍率
-- `SurvivalGame::UpdateZombies()`：追踪摆动幅度、接触判定与击退
+- `SurvivalGame::Tuning`（`SurvivalGame.h`，也可在 F1 面板实时调）：编队半径/漂移/摆动、侧翼分道、后撤半径、攻击距离带与方位夹角、瞄准散布、出生点间距与硬下限、僵尸摆动、墓卫交战距离
+- `LitShapesApp::PropTuning`（`LitShapesApp.h`）：每类道具的碰撞半径（构建时生效）
+- `LitShapesApp::DayNightKeys`（`LitShapesApp.h`）：环境光、方向光、雾、清屏色的昼夜端点与黄昏权重、夜晚曝光提亮
+- `SurvivalGame::UpdateZombies()`：接触判定与击退
 - `SurvivalGame::TryMelee()`：近战范围、扇形角度、伤害、冷却与击退
 - `SurvivalGame::TryFireBolt()` / `UpdateBolts()`：魂火弹速度、寿命、冷却、伤害与碰撞
 - `SurvivalGame::UpdatePylons()` / `LitShapesApp::GeneratePylonSpots()`：仪式柱数量、HP、守卫波次、落位与通关判定
@@ -620,7 +633,33 @@ python tools/glb_to_model.py Models/src/blender/knight.glb Models/player_skinned
 - 音频是否启用
 - 每个骷髅敌人的阶段、距玩家距离和攻击冷却
 - 每个僵尸的阶段、距玩家距离与攻击冷却
-- 渲染面板：Bloom 开关 / 强度 / 阈值、太阳与月亮阴影开关、阴影贴图可视化、曝光、程序化材质开关
+- 渲染面板：Quality 档位（Low / Medium / High）、阴影贴图分辨率、GPU 帧耗时（`Show GPU Timing`）、Bloom 开关 / 强度 / 阈值、太阳与月亮阴影开关、阴影贴图可视化、曝光、程序化材质开关
+- Gameplay Tuning（可折叠）：编队半径、后撤半径、攻击距离带、瞄准散布、方位夹角、出生点间距、僵尸摆动、墓卫交战距离；`Reset Tuning` 恢复默认
+
+### 画质档位
+
+`F1` 面板或暂停菜单里的 `QUALITY` 提供三档，写入 `bin/settings.txt`：
+
+| 档位 | Bloom | 阴影 | 阴影贴图 |
+|---|---|---|---|
+| Low | 关 | 关 | 2048（不渲染） |
+| Medium（默认） | 开 | 开 | 2048 × 2048 |
+| High | 开 | 开 | 4096 × 4096 |
+
+切换档位会重建阴影贴图（先 `FlushCommandQueue()` 等待在途帧），无需重启。
+
+### GPU 耗时（M0-1）
+
+`PostProcess.cpp` 里用 D3D12 timestamp query 对每帧命令列表做括弧采样（每个 FrameResource 一对时间戳，解析到 readback 缓冲，槽位复用时读取并做指数平滑），结果直接显示在 `F1` 渲染面板的 `GPU frame` 一行。这不是 CPU 帧时间，也不依赖 PIX/Nsight，可长期开着做验证。
+
+参考基线（2026-12-10，1280×760 窗口，本机 RTX 级显卡，Standard 难度开局）：
+
+| 档位 | GPU 帧耗时 |
+|---|---|
+| Medium（2048 阴影） | ≈ 0.54 ms |
+| High（4096 阴影） | ≈ 0.59 ms |
+
+窗口尺寸受本机分辨率限制，1080p 与 60 fps（D6）仍需在目标机上用同一行读数复核。
 
 无头自测（不创建窗口与 D3D12 设备）：
 
@@ -629,7 +668,18 @@ cd bin
 LitShapes_debug64.exe --selftest --seed=20261209 --seconds=180 --preset=1
 ```
 
-输出写入 `bin\selftest_result.txt`，包含击杀/破柱/格挡/弹反/大招统计、两次同参数运行的 `StateHash` 对比，以及正反面弹反定向用例。`DETERMINISM` 与 `BLOCKTEST` 均需为 `PASS`（退出码 0）。
+输出写入 `bin\selftest_result.txt`，包含击杀/破柱/格挡/弹反/大招统计、两次同参数运行的 `StateHash` 对比，以及正反面弹反定向用例。断言共六项，全部为 `PASS` 时退出码为 0：
+
+| 断言 | 内容 |
+|---|---|
+| `DETERMINISM` | 同种子同输入两次运行 `StateHash` 一致 |
+| `BLOCKTEST` | 正面火球必被弹反且无伤；侧面火球必命中 |
+| `INPUTTEST` | 高刷新率下没有固定步的帧里产生的攻击边沿必须保留到下一个固定步 |
+| `M5TEST` | 定向放置的墓卫必须预警 + 冲锋并命中；巫妖必须放下法阵并发射鬼火 |
+| `M6M7TEST` | 破柱进入商店且模拟冻结、`ContinueShopping` 恢复；Boss 三阶段与击杀进 Victory |
+| `THRESHOLDS` | 分数 / 存活时间 / 破柱数 / Boss 击杀数落在按档位写死的上下界内（数值见 `RunSelfTest()` 的 `bounds` 表） |
+
+`THRESHOLDS` 的上下界是 2026-12-10 在 seed 20261209 / 424242 / 777 上实测后回填的：Relaxed 分数 4000–12000、≥40 s、破柱≥3、Boss≥1；Standard 3500–12000、≥30 s、破柱≥3；Nightmare 1000–14000、≥10 s、破柱≥1。若设计改动导致越界，应调整数值或显式放宽阈值，而不是删掉断言。
 
 Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错，先检查：
 
@@ -665,14 +715,13 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 - 仪式柱守卫波次按固定槽位生成；槽位已满时会跳过对应兵种，不会为守卫额外扩容。
 - 玩家骑士已使用骨骼蒙皮动画（Idle / Walk / Run / Attack / Cast / Hit）；僵尸、墓卫、巫妖与全部道具仍为静态网格，动画感来自程序化起伏、爬出/下沉、冲锋前倾等。
 - 结算后模拟（火球、敌人）随游戏逻辑冻结，但已有粒子会继续消散；这是 P9 的当前处理方式。
-- Boss 只有一张 2048 阴影图；画质档位暂无 4096 阴影选项。
 - 渲染使用 HDR 离屏目标 + 5 级 Bloom + ACES 近似色调映射，并有单张 2048 方向光阴影贴图（PCF，跟随玩家）；没有 SSAO、体积雾或级联阴影。
 - 没有纹理资产；模型颜色来自 GLB 的材质基色分组，石材/木材/金属/骨/布料由 `BasicLit.hlsl` 的程序化 fbm 噪声补充细节（F1 可关闭）。
 - 没有 Gamepad 支持。
 - 最佳分数与最佳通关时间只保存在本地运行目录，没有网络排行榜。
 - `build_C8.bat` 只构建 Debug；Release 需要在 Visual Studio 或 MSBuild 中手动构建。
 - 仓库没有 CI 或 Lint。验证以 Debug 构建、D3D12 调试层、实际试玩和 `--selftest` 无头回归为主；`tools/run_selftest.bat` 会跑 3 档 × 3 种子的完整矩阵（确定性 / 弹反 / 精英 / 商店 + Boss 断言）。
-- 设置保存在 `bin/settings.txt`（鼠标灵敏度、Y 轴反转、Bloom/阴影/材质开关与强度）；画质档位只做了开关组合，没有 4096 阴影档。
+- 设置保存在 `bin/settings.txt`（鼠标灵敏度、Y 轴反转、Bloom/阴影/材质开关与强度、画质档位与阴影贴图尺寸）。
 
 ---
 

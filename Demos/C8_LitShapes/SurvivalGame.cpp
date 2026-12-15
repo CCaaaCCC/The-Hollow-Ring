@@ -323,6 +323,28 @@ void SurvivalGame::SetSeed(uint32_t seed)
     mRng.seed(seed);
 }
 
+SurvivalGame::Tuning SurvivalGame::SanitizeTuning(Tuning tuning)
+{
+    constexpr float BandGap = 0.5f;
+    constexpr float BearingGapDegrees = 1.0f;
+
+    tuning.AttackBandMax = std::max(tuning.AttackBandMax,
+                                    tuning.AttackBandMin + BandGap);
+    tuning.AttackBearingMaxDegrees = std::max(
+        tuning.AttackBearingMaxDegrees,
+        tuning.AttackBearingMinDegrees + BearingGapDegrees);
+    // SpawnHardFloor is the enforced safety floor; clearance may not undercut
+    // it even when the player edits the sliders.
+    tuning.SpawnPlayerClearance = std::max(tuning.SpawnPlayerClearance,
+                                           tuning.SpawnHardFloor);
+    return tuning;
+}
+
+void SurvivalGame::ClampTuning()
+{
+    mTuning = SanitizeTuning(mTuning);
+}
+
 void SurvivalGame::SpawnTestFireball(float x, float z, float vx, float vz, int owner)
 {
     const int slot = FirstFreeFireball();
@@ -339,6 +361,23 @@ void SurvivalGame::SpawnTestFireball(float x, float z, float vx, float vz, int o
     fireball.VelX = vx;
     fireball.VelZ = vz;
     fireball.Owner = owner;
+}
+
+void SurvivalGame::SpawnTestBolt(float x, float z, float vx, float vz)
+{
+    const int slot = FirstFreeBolt();
+    if (slot < 0)
+        return;
+
+    Bolt& bolt = mBolts[(size_t)slot];
+    bolt = {};
+    bolt.Active = true;
+    bolt.X = x;
+    bolt.Z = z;
+    bolt.PrevX = x;
+    bolt.PrevZ = z;
+    bolt.VelX = vx;
+    bolt.VelZ = vz;
 }
 
 void SurvivalGame::SpawnTestWarden(float x, float z)
@@ -433,6 +472,10 @@ void SurvivalGame::ResetRun()
     mAttackSilence = 0.0f;
     mMeleeCooldown = 0.0f;
     mBoltCooldown = 0.0f;
+    mPendingDash = false;
+    mPendingMelee = false;
+    mPendingBolt = false;
+    mPendingUltimate = false;
     mReinforceTimer = 0.0f;
     mEliteReinforceTimer = 0.0f;
     mNewBestScore = false;
@@ -514,6 +557,10 @@ void SurvivalGame::StartRun()
     mAttackSilence = StartGraceTime;
     mMeleeCooldown = 0.0f;
     mBoltCooldown = 0.0f;
+    mPendingDash = false;
+    mPendingMelee = false;
+    mPendingBolt = false;
+    mPendingUltimate = false;
     mReinforceTimer = 0.0f;
     mNewBestScore = false;
 
@@ -556,6 +603,10 @@ void SurvivalGame::SetPaused(bool paused)
     if (paused && mState == RunState::Playing)
     {
         mState = RunState::Paused;
+        mPendingDash = false;
+        mPendingMelee = false;
+        mPendingBolt = false;
+        mPendingUltimate = false;
     }
     else if (!paused && mState == RunState::Paused)
     {
@@ -575,7 +626,13 @@ void SurvivalGame::Advance(float frameDt, float inputX, float inputZ,
                            bool ultimateRequested, float aimX, float aimZ)
 {
     if (mState != RunState::Playing)
+    {
+        mPendingDash = false;
+        mPendingMelee = false;
+        mPendingBolt = false;
+        mPendingUltimate = false;
         return;
+    }
 
     mEventCount = 0;
 
@@ -584,8 +641,20 @@ void SurvivalGame::Advance(float frameDt, float inputX, float inputZ,
     if (mPhase == GamePhase::Choosing)
     {
         mAccumulator = 0.0f;
+        mPendingDash = false;
+        mPendingMelee = false;
+        mPendingBolt = false;
+        mPendingUltimate = false;
         return;
     }
+
+    // Latch edge-triggered inputs until a fixed step consumes them. At render
+    // rates above 120 Hz most frames run no step, so dropping the edge here
+    // made clicks (especially melee) feel unresponsive.
+    mPendingDash = mPendingDash || dashRequested;
+    mPendingMelee = mPendingMelee || meleeRequested;
+    mPendingBolt = mPendingBolt || boltRequested;
+    mPendingUltimate = mPendingUltimate || ultimateRequested;
 
     mAccumulator += Clampf(frameDt, 0.0f, 0.05f);
 
@@ -594,12 +663,16 @@ void SurvivalGame::Advance(float frameDt, float inputX, float inputZ,
     while (mAccumulator >= FixedDt && steps < MaxSubSteps)
     {
         Step(FixedDt, inputX, inputZ,
-             firstStep && dashRequested,
-             firstStep && meleeRequested,
-             firstStep && boltRequested,
+             firstStep && mPendingDash,
+             firstStep && mPendingMelee,
+             firstStep && mPendingBolt,
              blockHeld,
-             firstStep && ultimateRequested,
+             firstStep && mPendingUltimate,
              aimX, aimZ);
+        mPendingDash = false;
+        mPendingMelee = false;
+        mPendingBolt = false;
+        mPendingUltimate = false;
         mAccumulator -= FixedDt;
         ++steps;
         firstStep = false;
@@ -648,6 +721,11 @@ void SurvivalGame::Step(float dt, float inputX, float inputZ, bool dashRequested
         lich.PrevX = lich.X;
         lich.PrevZ = lich.Z;
     }
+    if (mBoss.Active)
+    {
+        mBoss.PrevX = mBoss.X;
+        mBoss.PrevZ = mBoss.Z;
+    }
 
     mSurvivalTime += dt;
     mDayTime += dt;
@@ -657,7 +735,7 @@ void SurvivalGame::Step(float dt, float inputX, float inputZ, bool dashRequested
 
     mInvulnerableTimer = std::max(0.0f, mInvulnerableTimer - dt);
     mHitFlash = std::max(0.0f, mHitFlash - dt);
-    mFormationAngle += 0.09f * dt;
+    mFormationAngle += mTuning.FormationDrift * dt;
 
     mPlayer.DashCooldown = std::max(0.0f, mPlayer.DashCooldown - dt);
     mPlayer.BlockCooldown = std::max(0.0f, mPlayer.BlockCooldown - dt);
@@ -978,8 +1056,8 @@ void SurvivalGame::ActivateEnemy(int index, bool spawning)
     {
         const float angle = -Pi * 0.5f + TwoPi * (float)index / 3.0f;
         ResetEnemyForSpawn(index,
-                           mPlayer.X + std::cos(angle) * 12.0f,
-                           mPlayer.Z + std::sin(angle) * 12.0f,
+                           mPlayer.X + std::cos(angle) * mTuning.FormationRadiusNear,
+                           mPlayer.Z + std::sin(angle) * mTuning.FormationRadiusNear,
                            false);
         return;
     }
@@ -988,10 +1066,11 @@ void SurvivalGame::ActivateEnemy(int index, bool spawning)
     float bestZ = mPlayer.Z;
     float bestScore = -1.0f;
 
-    for (int attempt = 0; attempt < 32; ++attempt)
+    for (int attempt = 0; attempt < (int)mTuning.SpawnAttempts; ++attempt)
     {
         const float angle = RandomRange(0.0f, TwoPi);
-        const float radius = RandomRange(17.0f, 19.0f);
+        const float radius = RandomRange(mTuning.SpawnRadiusMin,
+                                         mTuning.SpawnRadiusMax);
         const float x = mPlayer.X + std::cos(angle) * radius;
         const float z = mPlayer.Z + std::sin(angle) * radius;
 
@@ -1019,7 +1098,8 @@ void SurvivalGame::ActivateEnemy(int index, bool spawning)
             bestZ = z;
         }
 
-        if (minPlayerDist >= 12.0f && minEnemyDist >= 5.0f)
+        if (minPlayerDist >= mTuning.SpawnPlayerClearance &&
+            minEnemyDist >= mTuning.SpawnEnemyClearance)
             break;
     }
 
@@ -1029,7 +1109,7 @@ void SurvivalGame::ActivateEnemy(int index, bool spawning)
         float dx = bestX - mPlayer.X;
         float dz = bestZ - mPlayer.Z;
         float dist = Length2(dx, dz);
-        constexpr float hardMin = 11.0f;
+        const float hardMin = mTuning.SpawnHardFloor;
         if (dist < hardMin)
         {
             if (dist < 1e-4f)
@@ -1148,7 +1228,8 @@ void SurvivalGame::ActivateZombie(int index)
             bestZ = z;
         }
 
-        if (minPlayerDist >= 12.0f && minOtherDist >= 5.0f)
+        if (minPlayerDist >= mTuning.SpawnPlayerClearance &&
+            minOtherDist >= mTuning.SpawnEnemyClearance)
             break;
     }
 
@@ -1157,7 +1238,7 @@ void SurvivalGame::ActivateZombie(int index)
         float dx = bestX - mPlayer.X;
         float dz = bestZ - mPlayer.Z;
         float dist = Length2(dx, dz);
-        constexpr float hardMin = 11.0f;
+        const float hardMin = mTuning.SpawnHardFloor;
         if (dist < hardMin)
         {
             if (dist < 1e-4f)
@@ -1471,7 +1552,8 @@ void SurvivalGame::UpdateZombies(float dt)
 
             // Weave sideways while shambling so the approach does not read as a
             // straight line.
-            const float sway = 0.25f * std::sin(mSurvivalTime * 1.3f + zombie.SwayPhase);
+            const float sway = mTuning.ZombieSwayAmount *
+                std::sin(mSurvivalTime * mTuning.ZombieSwaySpeed + zombie.SwayPhase);
             const float speed = difficulty.ZombieSpeed * speedScale * mobility;
             desiredX = (dirX - dirZ * sway) * speed;
             desiredZ = (dirZ + dirX * sway) * speed;
@@ -1653,14 +1735,15 @@ void SurvivalGame::UpdateWardens(float dt)
 
         if (warden.AttackCooldown <= 0.0f &&
             mSurvivalTime >= StartGraceTime &&
-            dist <= 12.0f && dist >= 2.0f)
+            dist <= mTuning.WardenEngageMax &&
+            dist >= mTuning.WardenEngageMin)
         {
             warden.Phase = WardenPhase::Windup;
             warden.PhaseTimer = 0.0f;
 
             // Lead the charge slightly so holding a straight line is unsafe.
-            float leadX = mPlayer.X + mPlayer.VelX * 0.18f - warden.X;
-            float leadZ = mPlayer.Z + mPlayer.VelZ * 0.18f - warden.Z;
+            float leadX = mPlayer.X + mPlayer.VelX * mTuning.WardenLeadTime - warden.X;
+            float leadZ = mPlayer.Z + mPlayer.VelZ * mTuning.WardenLeadTime - warden.Z;
             const float leadLen = Length2(leadX, leadZ);
             if (leadLen > 1e-4f)
             {
@@ -1888,6 +1971,12 @@ void SurvivalGame::BeginBossIntro()
         hex = {};
     for (auto& fireball : mFireballs)
         fireball = {};
+    // Also clear the player's bolts and loose shards so shots fired at the
+    // centre during the 1.5 s intro cannot damage the boss for free.
+    for (auto& bolt : mBolts)
+        bolt = {};
+    for (auto& pickup : mPickups)
+        pickup = {};
     mActiveEnemyCount = 0;
     mActiveZombieCount = 0;
     mActiveWardenCount = 0;
@@ -1902,6 +1991,11 @@ void SurvivalGame::BeginBossIntro()
 
 void SurvivalGame::SpawnBoss()
 {
+    // Bolts fired during the 1.5 s intro would otherwise hit the boss for
+    // free the moment it appears.
+    for (auto& bolt : mBolts)
+        bolt = {};
+
     Boss& boss = mBoss;
     boss = {};
     boss.Active = true;
@@ -2056,7 +2150,7 @@ void SurvivalGame::UpdateBoss(float dt)
 
     boss.HitFlash = std::max(0.0f, boss.HitFlash - dt);
     boss.SpawnTimer += dt;
-    if (boss.SpawnTimer < 0.9f)
+    if (boss.SpawnTimer < BossRiseTime)
     {
         // Still rising out of the ring; no skills yet.
         ClampToWorld(boss.X, boss.Z, WorldRadius - 2.0f);
@@ -2499,23 +2593,27 @@ void SurvivalGame::UpdateEnemies(float dt)
         }
 
         const float count = (float)std::max(1, mActiveEnemyCount);
-        const float formationRadius = mActiveEnemyCount <= 4 ? 12.0f : 14.0f;
+        const float formationRadius = mActiveEnemyCount <= mTuning.FormationRadiusSplit
+            ? mTuning.FormationRadiusNear
+            : mTuning.FormationRadiusFar;
         const float playerDist = Length2(enemy.X - mPlayer.X, enemy.Z - mPlayer.Z);
         const float playerSpeed = Length2(mPlayer.VelX, mPlayer.VelZ);
 
         // Skulls split to the flanks of the knight's travel direction instead
         // of hanging directly in front of it (M5-4).
         float angle = mFormationAngle + TwoPi * (float)i / count;
-        if (playerSpeed > 2.0f)
+        if (playerSpeed > mTuning.FlankSpeedThreshold)
         {
             const float moveYaw = std::atan2(mPlayer.VelX, mPlayer.VelZ);
             const float side = (i % 2 == 0) ? 1.0f : -1.0f;
-            const float lane = 0.55f + 0.45f * (float)(i / 2);
+            const float lane = mTuning.FlankLaneNear +
+                               mTuning.FlankLaneStep * (float)(i / 2);
             angle = moveYaw + side * lane;
         }
-        angle += std::sin(mSurvivalTime * 0.6f + enemy.SwayPhase) * 0.12f;
+        angle += std::sin(mSurvivalTime * mTuning.FormationSwaySpeed +
+                          enemy.SwayPhase) * mTuning.FormationSwayAmount;
 
-        if (playerDist < 6.0f)
+        if (playerDist < mTuning.BackoffDistance)
         {
             // Ranged attackers back off when the knight closes inside the band.
             float awayX = enemy.X - mPlayer.X;
@@ -2637,7 +2735,7 @@ void SurvivalGame::UpdateAttacks(float dt)
                 continue;
 
             const float dist = Length2(enemy.X - mPlayer.X, enemy.Z - mPlayer.Z);
-            if (dist < 8.0f || dist > 15.0f)
+            if (dist < mTuning.AttackBandMin || dist > mTuning.AttackBandMax)
                 continue;
             if (enemy.AttackCooldown > 0.0f)
                 continue;
@@ -2688,7 +2786,9 @@ bool SurvivalGame::TryStartAttack(int enemyIndex)
 
     float dx = aimX - enemy.X;
     float dz = aimZ - enemy.Z;
-    const float spread = RandomRange(-3.0f, 3.0f) * Pi / 180.0f;
+    const float spread =
+        RandomRange(-mTuning.AimSpreadDegrees, mTuning.AimSpreadDegrees) *
+        Pi / 180.0f;
     const float spreadCos = std::cos(spread);
     const float spreadSin = std::sin(spread);
     const float rotatedX = dx * spreadCos - dz * spreadSin;
@@ -2724,8 +2824,11 @@ bool SurvivalGame::IsAttackAngleValid(int enemyIndex) const
         const float degrees = std::fabs(WrapAngle(candidateBearing - otherBearing)) *
                               180.0f / Pi;
 
-        if (degrees < 60.0f || degrees > 150.0f)
+        if (degrees < mTuning.AttackBearingMinDegrees ||
+            degrees > mTuning.AttackBearingMaxDegrees)
+        {
             return false;
+        }
     }
 
     return true;

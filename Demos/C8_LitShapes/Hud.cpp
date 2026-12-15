@@ -1,0 +1,620 @@
+#include "LitShapesApp.h"
+#include "AppInternal.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <random>
+#include <sstream>
+#include <string>
+
+#define NOMINMAX
+#include <windows.h>
+#include <imm.h>
+
+using Microsoft::WRL::ComPtr;
+using namespace DirectX;
+using namespace DirectX::PackedVector;
+using namespace appdetail;
+
+void LitShapesApp::UpdateImgui(const GameTimer& gt)
+{
+    (void)gt;
+
+    D3DApp::UpdateImgui(gt);
+
+    if (mScreenFlash > 0.0f)
+    {
+        const float alpha = Clampf(mScreenFlash / 0.35f, 0.0f, 1.0f) * 0.42f;
+        ImGui::GetBackgroundDrawList()->AddRectFilled(
+            ImVec2(0.0f, 0.0f), ImGui::GetIO().DisplaySize,
+            IM_COL32((int)mScreenFlashColor.x, (int)mScreenFlashColor.y,
+                     (int)mScreenFlashColor.z, (int)(alpha * 255.0f)));
+    }
+
+    const SurvivalGame::RunState state = mGame.GetState();
+    // The Win32 backend reports a DPI-scaled client rect while the frame is
+    // presented through the swap chain. Scale the UI layout space so overlays
+    // sit at the visual edges on high-DPI displays.
+    const ImGuiIO& io = ImGui::GetIO();
+    const float uiScale = UiLayoutScale();
+    const float uiWidth = io.DisplaySize.x * uiScale;
+    const float uiHeight = io.DisplaySize.y * uiScale;
+    const ImVec2 screenCenter(uiWidth * 0.5f, uiHeight * 0.5f);
+
+    if (state != SurvivalGame::RunState::Ready)
+    {
+        ImGui::SetNextWindowPos(ImVec2(18.0f, 18.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.46f);
+        const ImGuiWindowFlags hudFlags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        ImGui::Begin("##hud", nullptr, hudFlags);
+        ImGui::TextColored(ImVec4(0.82f, 0.20f, 0.12f, 1.0f), "THE HOLLOW RING");
+        ImGui::Text("MODE       %s", SurvivalGame::PresetName(mGame.GetDifficultyPreset()));
+        ImGui::Text("SEED       %08X", mCurrentSeed);
+        ImGui::Text("VITALITY   %d / %d", mGame.GetHealth(), mGame.GetMaxHealth());
+        ImGui::Text("TIME       %.1f", mGame.GetSurvivalTime());
+        ImGui::Text("SCORE      %d", mGame.GetScore());
+        ImGui::Text("SHARDS     %d", mGame.GetShards());
+        ImGui::Text("BEST       %d", CurrentBestScore());
+        ImGui::Text("PYLONS     %d / %d", mGame.GetDestroyedPylonCount(),
+                    mGame.GetPylonCount());
+        ImGui::Text("KILLS      %d", mGame.GetKillCount());
+        ImGui::Text("SKULLS     %d / %d", mGame.GetActiveEnemyCount(), SurvivalGame::MaxEnemies);
+        ImGui::Text("RISEN      %d / %d", mGame.GetActiveZombieCount(), SurvivalGame::MaxZombies);
+        ImGui::Text("WARDENS    %d / %d", mGame.GetActiveWardenCount(), SurvivalGame::MaxWardens);
+        ImGui::Text("LICHES     %d / %d", mGame.GetActiveLichCount(), SurvivalGame::MaxLiches);
+        if (mGame.IsSlowedByHex())
+            ImGui::TextColored(ImVec4(0.72f, 0.40f, 1.0f, 1.0f), "CURSED");
+        if (mGame.GetInvulnerableRemaining() > 0.0f)
+            ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "VEIL");
+        if (mGame.GetDashCharge01() >= 1.0f)
+        {
+            ImGui::TextColored(ImVec4(0.35f, 0.85f, 1.0f, 1.0f), "DASH READY (SHIFT)");
+        }
+        else
+        {
+            ImGui::Text("DASH");
+            ImGui::SameLine();
+            ImGui::ProgressBar(mGame.GetDashCharge01(), ImVec2(110.0f, 8.0f), "");
+        }
+        ImGui::Text("SWING");
+        ImGui::SameLine();
+        ImGui::ProgressBar(mGame.GetMeleeCooldown01(), ImVec2(110.0f, 8.0f), "");
+        ImGui::Text("SOULFIRE");
+        ImGui::SameLine();
+        ImGui::ProgressBar(mGame.GetBoltCooldown01(), ImVec2(110.0f, 8.0f), "");
+        ImGui::Text("GUARD");
+        ImGui::SameLine();
+        ImGui::ProgressBar(mGame.GetBlockCharge01(), ImVec2(110.0f, 8.0f), "");
+        if (mGame.GetSoulMeter01() >= 1.0f)
+            ImGui::TextColored(ImVec4(0.35f, 0.90f, 1.0f, 1.0f), "SOUL NOVA READY (E)");
+        else
+        {
+            ImGui::Text("SOUL");
+            ImGui::SameLine();
+            ImGui::ProgressBar(mGame.GetSoulMeter01(), ImVec2(110.0f, 8.0f), "");
+        }
+        ImGui::End();
+    }
+
+    const SurvivalGame::GamePhase gamePhase = mGame.GetPhase();
+    if (state == SurvivalGame::RunState::Playing &&
+        (gamePhase == SurvivalGame::GamePhase::BossIntro ||
+         gamePhase == SurvivalGame::GamePhase::BossFight) &&
+        mGame.GetBoss().MaxHealth > 0)
+    {
+        const SurvivalGame::Boss& boss = mGame.GetBoss();
+        const float ratio = boss.MaxHealth > 0
+            ? Clampf((float)boss.Health / (float)boss.MaxHealth, 0.0f, 1.0f)
+            : 0.0f;
+
+        ImGui::SetNextWindowPos(ImVec2(uiWidth * 0.5f, 22.0f),
+                                ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+        ImGui::SetNextWindowBgAlpha(0.55f);
+        ImGui::Begin("##bossbar", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoSavedSettings |
+                     ImGuiWindowFlags_NoInputs |
+                     ImGuiWindowFlags_NoBringToFrontOnFocus);
+        ImGui::TextColored(ImVec4(0.95f, 0.35f, 0.45f, 1.0f), "THE HOLLOW KING");
+        ImGui::ProgressBar(ratio, ImVec2(460.0f, 14.0f), "");
+        ImGui::Text("PHASE %d / 3", boss.Phase);
+        ImGui::End();
+    }
+
+    if (state == SurvivalGame::RunState::Playing ||
+        state == SurvivalGame::RunState::Paused)
+    {
+        // Minimap: absolute world XZ, north up, no rotation with the camera.
+        ImDrawList* drawList = ImGui::GetForegroundDrawList();
+        drawList->PushClipRectFullScreen();
+
+        const ImVec2 mapCenter(uiWidth - 86.0f, 86.0f);
+        constexpr float mapRadius = 62.0f;
+        const float mapScale = mapRadius / SurvivalGame::WorldRadius;
+        auto mapPos = [&](float x, float z)
+        {
+            return ImVec2(mapCenter.x + x * mapScale, mapCenter.y - z * mapScale);
+        };
+
+        drawList->AddCircleFilled(mapCenter, mapRadius, IM_COL32(8, 10, 12, 165), 48);
+        drawList->AddCircle(mapCenter, mapRadius, IM_COL32(130, 140, 150, 190), 48, 1.6f);
+        drawList->AddCircle(mapCenter, SurvivalGame::ArenaRadius * mapScale,
+                            IM_COL32(105, 80, 140, 150), 32, 1.0f);
+
+        const SurvivalGame::Player& player = mGame.GetPlayer();
+        const ImVec2 playerPos = mapPos(player.X, player.Z);
+
+        for (int i = 0; i < mGame.GetPylonCount(); ++i)
+        {
+            const SurvivalGame::Pylon& pylon = mGame.GetPylon(i);
+            if (!pylon.InUse)
+                continue;
+
+            const ImVec2 p = mapPos(pylon.X, pylon.Z);
+            ImU32 color = pylon.Alive
+                ? IM_COL32(70, 220, 235, 235)
+                : IM_COL32(95, 100, 105, 190);
+            if (pylon.Alive && mPylonFlash[i] > 0.0f)
+                color = IM_COL32(255, 70, 55, 255);
+
+            constexpr float diamond = 4.2f;
+            ImVec2 points[4] = {
+                ImVec2(p.x, p.y - diamond),
+                ImVec2(p.x + diamond, p.y),
+                ImVec2(p.x, p.y + diamond),
+                ImVec2(p.x - diamond, p.y)
+            };
+            drawList->AddConvexPolyFilled(points, 4, color);
+        }
+
+        for (int i = 0; i < mGame.GetActiveEnemyCount(); ++i)
+        {
+            const SurvivalGame::Enemy& enemy = mGame.GetEnemy(i);
+            if (!enemy.Active)
+                continue;
+            drawList->AddCircleFilled(mapPos(enemy.X, enemy.Z), 2.6f,
+                                      IM_COL32(235, 75, 60, 220));
+        }
+
+        for (int i = 0; i < mGame.GetActiveZombieCount(); ++i)
+        {
+            const SurvivalGame::Zombie& zombie = mGame.GetZombie(i);
+            if (!zombie.Active)
+                continue;
+            drawList->AddCircleFilled(mapPos(zombie.X, zombie.Z), 2.6f,
+                                      IM_COL32(240, 150, 55, 220));
+        }
+
+        for (int i = 0; i < mGame.GetActiveWardenCount(); ++i)
+        {
+            const SurvivalGame::Warden& warden = mGame.GetWarden(i);
+            if (!warden.Active)
+                continue;
+            drawList->AddCircleFilled(mapPos(warden.X, warden.Z), 3.8f,
+                                      IM_COL32(225, 95, 45, 235));
+        }
+
+        for (int i = 0; i < mGame.GetActiveLichCount(); ++i)
+        {
+            const SurvivalGame::Lich& lich = mGame.GetLich(i);
+            if (!lich.Active)
+                continue;
+            drawList->AddCircleFilled(mapPos(lich.X, lich.Z), 3.4f,
+                                      IM_COL32(120, 235, 130, 235));
+        }
+
+        if (mGame.IsBossActive())
+        {
+            const SurvivalGame::Boss& boss = mGame.GetBoss();
+            const ImVec2 bossPos = mapPos(boss.X, boss.Z);
+            drawList->AddCircleFilled(bossPos, 5.0f, IM_COL32(235, 90, 255, 255));
+            drawList->AddCircle(bossPos, 7.5f, IM_COL32(255, 220, 255, 200), 16, 1.2f);
+        }
+
+        drawList->AddCircleFilled(playerPos, 3.2f, IM_COL32(245, 245, 240, 255));
+        drawList->AddCircle(playerPos, 5.0f, IM_COL32(245, 245, 240, 120), 12, 0.8f);
+
+        drawList->PopClipRect();
+    }
+
+    const ImGuiWindowFlags overlayFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+    if (state == SurvivalGame::RunState::Playing &&
+        mGame.GetPhase() == SurvivalGame::GamePhase::Choosing)
+    {
+        ImGui::SetNextWindowPos(screenCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.92f);
+        ImGui::Begin("##shop", nullptr, overlayFlags);
+        ImGui::TextColored(ImVec4(0.72f, 0.45f, 1.0f, 1.0f), "RITUAL SPOILS");
+        ImGui::Separator();
+        ImGui::Text("The broken pylon releases its hoard.");
+        ImGui::Text("SHARDS  %d", mGame.GetShards());
+        ImGui::Spacing();
+
+        for (int i = 0; i < 3; ++i)
+        {
+            const SurvivalGame::UpgradeOffer& offer = mGame.GetUpgradeOffer(i);
+            if (!offer.Valid)
+            {
+                ImGui::TextDisabled("-");
+                continue;
+            }
+
+            const int level = mGame.GetUpgradeLevel(offer.Kind);
+            const int cost = mGame.GetUpgradeCost(i);
+            ImGui::Text("%d. %s   Lv %d", i + 1,
+                        SurvivalGame::UpgradeName(offer.Kind), level);
+            ImGui::TextDisabled("   %s", SurvivalGame::UpgradeDescription(offer.Kind));
+
+            const bool affordable = mGame.GetShards() >= cost;
+            if (!affordable)
+                ImGui::BeginDisabled();
+            const std::string label = "BUY (" + std::to_string(i + 1) + ")   " +
+                std::to_string(cost) + " SHARDS##buy" + std::to_string(i);
+            if (ImGui::Button(label.c_str(), ImVec2(320.0f, 30.0f)))
+            {
+                if (mGame.TryBuyUpgrade(i))
+                    mAudio.PlayBlock(0.0f);
+            }
+            if (!affordable)
+                ImGui::EndDisabled();
+            ImGui::Spacing();
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("Space / Enter continues. Upgrades last until the run ends.");
+        if (ImGui::Button("CONTINUE  (SPACE)", ImVec2(320.0f, 38.0f)))
+        {
+            mGame.ContinueShopping();
+            SetMouseLookEnabled(true);
+            mAudio.PlayPerfectBlock(0.0f);
+        }
+
+        ImGui::End();
+    }
+
+    if (state == SurvivalGame::RunState::Ready)
+    {
+        ImGui::SetNextWindowPos(screenCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.82f);
+        ImGui::Begin("##ready", nullptr, overlayFlags);
+        ImGui::TextColored(ImVec4(0.82f, 0.20f, 0.12f, 1.0f), "THE HOLLOW RING");
+        ImGui::Separator();
+        ImGui::Text("The dead do not tire. The risen do hunger.");
+        ImGui::TextDisabled("Purge every ritual pylon to break the ring.");
+        ImGui::Spacing();
+        ImGui::TextDisabled("CHOOSE YOUR FATE   (A / D  or  <- / ->)");
+        for (int i = 0; i < 3; ++i)
+        {
+            const auto preset = (SurvivalGame::DifficultyPreset)i;
+            if (ImGui::Selectable(SurvivalGame::PresetName(preset),
+                                  mSelectedPreset == preset,
+                                  ImGuiSelectableFlags_None,
+                                  ImVec2(132.0f, 24.0f)))
+            {
+                mSelectedPreset = preset;
+                mGame.SetDifficultyPreset(preset);
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("BEST %d", mBestScores[i]);
+        }
+        ImGui::PushTextWrapPos(ImGui::GetCursorPos().x + 300.0f);
+        ImGui::TextWrapped("%s", PresetBlurb(mSelectedPreset));
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        if (ImGui::Button("BEGIN  (SPACE)", ImVec2(260.0f, 42.0f)))
+            StartGame();
+        if (ImGui::Button("QUIT", ImVec2(260.0f, 28.0f)))
+            PostQuitMessage(0);
+        ImGui::Spacing();
+        ImGui::Text("WASD   MOVE        SHIFT  DASH");
+        ImGui::Text("J/LMB  SWING       K/RMB  SOULFIRE");
+        ImGui::Text("Q/MMB  GUARD       E      SOUL NOVA");
+        ImGui::Text("MOUSE  LOOK        ESC/P  PAUSE");
+        ImGui::Text("F1     DEBUG");
+        ImGui::End();
+    }
+    else if (state == SurvivalGame::RunState::Paused)
+    {
+        ImGui::SetNextWindowPos(screenCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.86f);
+        ImGui::Begin("##paused", nullptr, overlayFlags);
+        ImGui::TextColored(ImVec4(0.82f, 0.20f, 0.12f, 1.0f), "PAUSED");
+        ImGui::Separator();
+        ImGui::Text("MODE %s    TIME %.1f    SCORE %d",
+                    SurvivalGame::PresetName(mGame.GetDifficultyPreset()),
+                    mGame.GetSurvivalTime(), mGame.GetScore());
+        ImGui::Text("PYLONS %d / %d    KILLS %d",
+                    mGame.GetDestroyedPylonCount(), mGame.GetPylonCount(),
+                    mGame.GetKillCount());
+        ImGui::Text("SEED %08X", mCurrentSeed);
+        ImGui::Text("The ring waits.");
+        ImGui::Text("Press ESC / P / SPACE to resume.");
+        ImGui::Spacing();
+        ImGui::TextDisabled("SETTINGS");
+        ImGui::SliderFloat("Sensitivity##pause", &mMouseSensitivity, 0.2f, 2.5f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        if (ImGui::Checkbox("Invert Y##pause", &mInvertY))
+            SaveSettings();
+        if (ImGui::Checkbox("Bloom##pause", &mBloomEnabled))
+            SaveSettings();
+        if (ImGui::Checkbox("Shadows##pause", &mShadowsEnabled))
+            SaveSettings();
+        {
+            int quality = (int)mQuality;
+            if (ImGui::Combo("Quality##pause", &quality,
+                             "Low (no bloom/shadows)\0Medium (bloom + 2K shadows)\0High (bloom + 4K shadows)\0"))
+            {
+                ApplyQualityPreset((QualityPreset)quality, true);
+            }
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("RESUME", ImVec2(190.0f, 36.0f)))
+            ResumeGame();
+        if (ImGui::Button("RESTART  (R)", ImVec2(190.0f, 36.0f)))
+            RestartGame(false);
+        if (ImGui::Button("RETRY SAME SEED  (T)", ImVec2(190.0f, 30.0f)))
+            RestartGame(true);
+        if (ImGui::Button("CHANGE FATE  (M)", ImVec2(190.0f, 30.0f)))
+            ReturnToMenu();
+        if (ImGui::Button("QUIT", ImVec2(190.0f, 36.0f)))
+            PostQuitMessage(0);
+        ImGui::End();
+    }
+    else if (state == SurvivalGame::RunState::GameOver)
+    {
+        ImGui::SetNextWindowPos(screenCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.88f);
+        ImGui::Begin("##gameover", nullptr, overlayFlags);
+        ImGui::TextColored(ImVec4(0.82f, 0.16f, 0.10f, 1.0f), "YOU ARE CONSUMED");
+        ImGui::Separator();
+        ImGui::Text("MODE       %s", SurvivalGame::PresetName(mGame.GetDifficultyPreset()));
+        ImGui::Text("SURVIVED   %.1f s", mGame.GetSurvivalTime());
+        ImGui::Text("PYLONS     %d / %d", mGame.GetDestroyedPylonCount(),
+                    mGame.GetPylonCount());
+        ImGui::Text("KILLS      %d", mGame.GetKillCount());
+        ImGui::Text("SCORE      %d", mGame.GetScore());
+        ImGui::Text("BEST       %d", CurrentBestScore());
+        ImGui::Text("SEED       %08X", mCurrentSeed);
+        if (mGame.IsNewBestScore())
+            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.22f, 1.0f), "NEW RITUAL RECORD");
+        ImGui::Spacing();
+        if (ImGui::Button("RESTART  (R / SPACE)", ImVec2(190.0f, 40.0f)))
+            RestartGame(false);
+        if (ImGui::Button("RETRY SAME SEED  (T)", ImVec2(190.0f, 30.0f)))
+            RestartGame(true);
+        if (ImGui::Button("CHANGE FATE  (M)", ImVec2(190.0f, 30.0f)))
+            ReturnToMenu();
+        if (ImGui::Button("QUIT", ImVec2(190.0f, 32.0f)))
+            PostQuitMessage(0);
+        ImGui::End();
+    }
+    else if (state == SurvivalGame::RunState::Victory)
+    {
+        ImGui::SetNextWindowPos(screenCenter, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowBgAlpha(0.90f);
+        ImGui::Begin("##victory", nullptr, overlayFlags);
+        ImGui::TextColored(ImVec4(0.35f, 0.90f, 0.95f, 1.0f), "THE HOLLOW RING IS BROKEN");
+        ImGui::Separator();
+        ImGui::Text("MODE       %s", SurvivalGame::PresetName(mGame.GetDifficultyPreset()));
+        ImGui::Text("TIME       %.1f s", mGame.GetSurvivalTime());
+        ImGui::Text("KILLS      %d", mGame.GetKillCount());
+        ImGui::Text("SCORE      %d", mGame.GetScore());
+        if (CurrentBestTime() > 0.0f)
+            ImGui::Text("BEST CLEAR %.1f s", CurrentBestTime());
+        ImGui::Text("SEED       %08X", mCurrentSeed);
+        if (mVictoryNewBest)
+            ImGui::TextColored(ImVec4(0.95f, 0.65f, 0.22f, 1.0f), "NEW BEST");
+        ImGui::Spacing();
+        if (ImGui::Button("RESTART  (SPACE / R)", ImVec2(210.0f, 40.0f)))
+            RestartGame(false);
+        if (ImGui::Button("RETRY SAME SEED  (T)", ImVec2(210.0f, 30.0f)))
+            RestartGame(true);
+        if (ImGui::Button("CHANGE FATE  (M)", ImVec2(210.0f, 30.0f)))
+            ReturnToMenu();
+        if (ImGui::Button("QUIT", ImVec2(210.0f, 32.0f)))
+            PostQuitMessage(0);
+        ImGui::End();
+    }
+
+    if (mShowDebug)
+    {
+        ImGui::SetNextWindowPos(ImVec2(uiWidth - 340.0f, 18.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.60f);
+        const ImGuiWindowFlags debugFlags =
+            ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+            ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBringToFrontOnFocus;
+
+        ImGui::Begin("Debug (F1)", nullptr, debugFlags);
+        ImGui::Text("STATE      %s", RunStateName(state));
+        ImGui::Text("MODE       %s", SurvivalGame::PresetName(mGame.GetDifficultyPreset()));
+        ImGui::Text("DAY        %.1f s  daylight %.2f", mGame.GetDayTime(), mGame.GetDaylightFactor());
+        ImGui::Text("FIREBALLS  %d", mGame.GetActiveFireballCount());
+        ImGui::Text("BOLTS      %d   KILLS %d", mGame.GetActiveBoltCount(),
+                    mGame.GetKillCount());
+        ImGui::Text("PYLONS     %d / %d destroyed", mGame.GetDestroyedPylonCount(),
+                    mGame.GetPylonCount());
+        ImGui::Text("WINDUPS    %d", mGame.GetWindupCount());
+        ImGui::Text("PLAYER     %.1f %.1f", mGame.GetPlayer().X, mGame.GetPlayer().Z);
+        ImGui::Text("SKIN       %s clips=%d",
+                    mUseSkinnedPlayer ? "skinned" : (mUseKnightModel ? "static" : "ghost"),
+                    (int)mPlayerClips.size());
+        if (mUseSkinnedPlayer)
+        {
+            const SurvivalGame::Player& player = mGame.GetPlayer();
+            const float speed = std::sqrt(player.VelX * player.VelX + player.VelZ * player.VelZ);
+            ImGui::Text("ANIM       %s%s  spd=%.1f",
+                        mPlayerAnim.ActionClip.empty() ? "locomotion" : mPlayerAnim.ActionClip.c_str(),
+                        mPlayerAnim.ActionClip.empty() ? "" : " (action)", speed);
+        }
+        ImGui::Text("CAMERA     yaw %.2f pitch %.2f", mCameraYaw, mCameraPitch);
+        ImGui::Text("AUDIO      %s", mAudio.IsEnabled() ? "on" : "off");
+        ImGui::Separator();
+        for (int i = 0; i < mGame.GetActiveEnemyCount(); ++i)
+        {
+            const SurvivalGame::Enemy& enemy = mGame.GetEnemy(i);
+            const float dx = enemy.X - mGame.GetPlayer().X;
+            const float dz = enemy.Z - mGame.GetPlayer().Z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            ImGui::Text("%d %-10s d=%4.1f cd=%4.2f", i,
+                        EnemyPhaseName(enemy.Phase), dist, enemy.AttackCooldown);
+        }
+        for (int i = 0; i < mGame.GetActiveZombieCount(); ++i)
+        {
+            const SurvivalGame::Zombie& zombie = mGame.GetZombie(i);
+            const float dx = zombie.X - mGame.GetPlayer().X;
+            const float dz = zombie.Z - mGame.GetPlayer().Z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            ImGui::Text("R%d %-9s d=%4.1f cd=%4.2f", i,
+                        ZombiePhaseName(zombie.Phase), dist, zombie.HitCooldown);
+        }
+        for (int i = 0; i < mGame.GetActiveWardenCount(); ++i)
+        {
+            const SurvivalGame::Warden& warden = mGame.GetWarden(i);
+            const float dx = warden.X - mGame.GetPlayer().X;
+            const float dz = warden.Z - mGame.GetPlayer().Z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            ImGui::Text("W%d %-9s d=%4.1f hp=%d", i,
+                        WardenPhaseName(warden.Phase), dist, warden.Health);
+        }
+        for (int i = 0; i < mGame.GetActiveLichCount(); ++i)
+        {
+            const SurvivalGame::Lich& lich = mGame.GetLich(i);
+            const float dx = lich.X - mGame.GetPlayer().X;
+            const float dz = lich.Z - mGame.GetPlayer().Z;
+            const float dist = std::sqrt(dx * dx + dz * dz);
+            ImGui::Text("L%d %-9s d=%4.1f hp=%d hex=%.1f", i,
+                        lich.Phase == SurvivalGame::LichPhase::Spawning ? "Spawning" : "Hover",
+                        dist, lich.Health, lich.HexCooldown);
+        }
+        ImGui::Text("CURSED     %s", mGame.IsSlowedByHex() ? "yes" : "no");
+        ImGui::End();
+
+        ImGui::SetNextWindowPos(ImVec2(uiWidth - 348.0f, 360.0f), ImGuiCond_Always);
+        // Fixed height with scrolling: the render/tuning panel keeps growing and
+        // silently clipped off-screen on smaller windows.
+        ImGui::SetNextWindowSize(
+            ImVec2(330.0f, std::max(220.0f, uiHeight - 400.0f)), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.60f);
+        ImGui::Begin("Render (F1)", nullptr,
+                     ImGuiWindowFlags_NoSavedSettings);
+        // Quality tier and GPU timing first: these are the numbers being
+        // watched while profiling, so they must not need scrolling (M0-1 / M10-1).
+        {
+            int quality = (int)mQuality;
+            if (ImGui::Combo("Quality", &quality,
+                             "Low (no bloom/shadows)\0Medium (bloom + 2K shadows)\0High (bloom + 4K shadows)\0"))
+            {
+                ApplyQualityPreset((QualityPreset)quality, true);
+            }
+        }
+        ImGui::Text("Shadow Map   %u x %u", mShadowMapSize, mShadowMapSize);
+        ImGui::Checkbox("Show GPU Timing", &mShowGpuTiming);
+        if (mShowGpuTiming)
+        {
+            if (mGpuTimingActive)
+            {
+                ImGui::Text("GPU frame    %.3f ms (%.0f fps)", mGpuFrameMs,
+                            mGpuFrameMs > 0.0f ? 1000.0f / mGpuFrameMs : 0.0f);
+            }
+            else
+            {
+                ImGui::TextDisabled("GPU timestamps unavailable");
+            }
+        }
+
+        ImGui::Separator();
+        ImGui::SliderFloat("Mouse Sensitivity", &mMouseSensitivity, 0.2f, 2.5f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        if (ImGui::Checkbox("Invert Y", &mInvertY))
+            SaveSettings();
+        if (ImGui::Checkbox("Bloom", &mBloomEnabled))
+            SaveSettings();
+        if (ImGui::Checkbox("Sun/Moon Shadows", &mShadowsEnabled))
+            SaveSettings();
+        ImGui::Checkbox("Shadow Map View", &mDebugShadowMap);
+        if (ImGui::Checkbox("Procedural Materials", &mProceduralMaterials))
+            SaveSettings();
+        ImGui::SliderFloat("Bloom Intensity", &mBloomIntensity, 0.0f, 2.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        ImGui::SliderFloat("Bloom Threshold", &mBloomThreshold, 0.0f, 3.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        ImGui::SliderFloat("Exposure", &mExposure, 0.2f, 2.5f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            SaveSettings();
+        // M9-2: the inlined gameplay numbers are now tunable live. Difficulty
+        // tiers stay untouched (D12); these are formation/aim/spawn knobs.
+        if (ImGui::CollapsingHeader("Gameplay Tuning"))
+        {
+            SurvivalGame::Tuning& tuning = mGame.MutableTuning();
+            ImGui::SliderFloat("Formation Near", &tuning.FormationRadiusNear, 6.0f, 20.0f, "%.1f m");
+            ImGui::SliderFloat("Formation Far", &tuning.FormationRadiusFar, 6.0f, 24.0f, "%.1f m");
+            ImGui::SliderFloat("Backoff Radius", &tuning.BackoffDistance, 3.0f, 12.0f, "%.1f m");
+            ImGui::SliderFloat("Attack Band Min", &tuning.AttackBandMin, 4.0f, 14.0f, "%.1f m");
+            ImGui::SliderFloat("Attack Band Max", &tuning.AttackBandMax, 8.0f, 22.0f, "%.1f m");
+            ImGui::SliderFloat("Aim Spread", &tuning.AimSpreadDegrees, 0.0f, 10.0f, "%.1f deg");
+            ImGui::SliderFloat("Bearing Min", &tuning.AttackBearingMinDegrees, 0.0f, 120.0f, "%.0f deg");
+            ImGui::SliderFloat("Bearing Max", &tuning.AttackBearingMaxDegrees, 90.0f, 180.0f, "%.0f deg");
+            ImGui::SliderFloat("Spawn Clearance", &tuning.SpawnPlayerClearance, 6.0f, 24.0f, "%.1f m");
+            ImGui::SliderFloat("Spawn Hard Floor", &tuning.SpawnHardFloor, 4.0f, 20.0f, "%.1f m");
+            ImGui::SliderFloat("Zombie Sway", &tuning.ZombieSwayAmount, 0.0f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Warden Band Max", &tuning.WardenEngageMax, 6.0f, 18.0f, "%.1f m");
+            // The sliders bypass SetTuning(), so re-establish min <= max here.
+            mGame.ClampTuning();
+            if (ImGui::Button("Reset Tuning"))
+                mGame.SetTuning(SurvivalGame::Tuning{});
+            ImGui::TextDisabled("Prop colliders (build time): tree %.2f crypt %.2f headstone %.2f",
+                                mPropTuning.Tree, mPropTuning.Crypt, mPropTuning.Headstone);
+        }
+        ImGui::End();
+    }
+
+    ImGui::Render();
+}
+
+float LitShapesApp::GetEnemyPan(const SurvivalGame::Enemy& enemy) const
+{
+    const SurvivalGame::Player& player = mGame.GetPlayer();
+    float dx = enemy.X - player.X;
+    float dz = enemy.Z - player.Z;
+    const float length = std::sqrt(dx * dx + dz * dz);
+    if (length < 1e-4f)
+        return 0.0f;
+
+    dx /= length;
+    dz /= length;
+    const float rightX = std::cos(mCameraYaw);
+    const float rightZ = -std::sin(mCameraYaw);
+    return Clampf((dx * rightX + dz * rightZ) * 0.85f, -1.0f, 1.0f);
+}
+
+float LitShapesApp::GetZombiePan(const SurvivalGame::Zombie& zombie) const
+{
+    const SurvivalGame::Player& player = mGame.GetPlayer();
+    float dx = zombie.X - player.X;
+    float dz = zombie.Z - player.Z;
+    const float length = std::sqrt(dx * dx + dz * dz);
+    if (length < 1e-4f)
+        return 0.0f;
+
+    dx /= length;
+    dz /= length;
+    const float rightX = std::cos(mCameraYaw);
+    const float rightZ = -std::sin(mCameraYaw);
+    return Clampf((dx * rightX + dz * rightZ) * 0.85f, -1.0f, 1.0f);
+}

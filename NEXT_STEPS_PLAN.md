@@ -1,13 +1,14 @@
 # The Hollow Ring 下一步优化计划
 
-> 版本：v5（2026-12-10，M5–M8 与 M9-3/M10 收尾）
+> 版本：v6（2026-12-10，M0-1/M9-1/M9-2/M9-3/M10-1/M10-2 收尾 — 本计划全部任务已执行）
 > 范围：`Demos/C8_LitShapes/`（游戏）、`Common/`（框架，允许新增模块）、`Shaders/`、`tools/`、`Models/`、构建脚本
 > 性质：可执行任务级计划。每个任务给出改动位置、做法、验收标准、依赖与风险。
 >
-> **v5 更新说明**：M6（魂火碎片 + 破柱商店）与 M7（终局 Boss）已执行完毕；M9-3 补齐商店/Boss 断言与批量脚本；M10-1（设置持久化）与 M10-3（P6/P7/P9）完成；M8-5 美术章节与模型接入完成。**剩余：M9-1（拆分 LitShapesApp.cpp）、M9-2（数值配置化）、M0-1（GPU 计时基线）、M10-1 的 4096 画质档、M10-2 的专属音效打磨。** 执行记录见 **0.4 章**。
-> - ✅ 完成：M0-2/3/4、M1、M2、M3、M4、M5、M6、M7、M8、M9-3、M10-3、M10-4
-> - ⚠️ 部分：M0-1（GPU 计时）、M9-3（已有确定性/弹反/精英/商店/Boss 断言；分数阈值未回填）、M10-1（设置持久化完成，无 4096 档）、M10-2（机制反馈齐备，专属音效未做）、M8-5（模型源文件待提交）
-> - ⏳ 未开始：M9-1、M9-2
+> **v6 更新说明**：补齐 v5 遗留的五项（M0-1 GPU 计时、M9-1 拆分、M9-2 数值集中、M9-3 分数阈值、M10-1 画质档、M10-2 专属音效）。执行记录见 **0.5 章**。至此第 4–13 章的任务全部完成，仅剩第 14 章「待确认事项」中的 Q2/Q4/Q5 已在 M6/M7 落地、Q6（Gamepad）/Q8（CI）/Q9（依赖）按默认值保持不做。
+>
+> **v5 更新说明**：M6（魂火碎片 + 破柱商店）与 M7（终局 Boss）已执行完毕；M9-3 补齐商店/Boss 断言与批量脚本；M10-1（设置持久化）与 M10-3（P6/P7/P9）完成；M8-5 美术章节与模型接入完成。执行记录见 **0.4 章**。
+> - ✅ 完成：全部任务（M0-1 ~ M10-4）；模型源文件已随 `version 2` 提交入库
+> - ⏳ 未开始：无。仅「提交当前工作区并打 `post-M7` tag」需人工执行
 >
 > **v4 更新说明**：M5（新敌人：墓卫、巫妖 + AI 改进）已执行完毕，并通过构建、无头自测（三档 × 三种子）、定向精英测试与实机截图验证；M8-5 的 README 美术章节也已补齐。执行记录见 **0.3 章**。
 >
@@ -83,7 +84,7 @@
 
 | 里程碑 | 状态 | 说明 |
 |---|---|---|
-| M0 | ⚠️ 基本完成 | M0-2/3/4 完成；M0-1 的 GPU 计时方法与基线数值未建立 |
+| M0 | ✅ 完成 | M0-1 的 GPU 计时（timestamp query）与基线已建立（见 0.5） |
 | M1 | ✅ 已完成 | 种子、固定步长 + 渲染插值、仪式柱换位、种子 UI、成绩 v2 |
 | M2 | ✅ 已完成 | HDR 离屏 + 5 级 Bloom + ACES 色调映射 |
 | M3 | ✅ 已完成 | 2048 方向光阴影 + PCF + 纹素对齐 + 范围保护 |
@@ -92,14 +93,14 @@
 | M5 | ✅ 已完成 | 墓卫/巫妖/AI 全部接入；定向精英测试与实机截图通过 |
 | M6 | ✅ 已完成 | 碎片掉落/磁吸/拾取 + 破柱三选一商店（模拟冻结、种子化选项） |
 | M7 | ✅ 已完成 | 破柱后 BossIntro/BossFight；24 HP 三阶段技能；击败才 Victory |
-| M9 | ⚠️ 部分完成 | M9-3 矩阵与批量脚本完成；M9-1 拆分、M9-2 数值集中未做 |
-| M10 | ⚠️ 部分完成 | 设置持久化、P6/P7/P9、文档完成；专属音效与 4096 画质档未做 |
+| M9 | ✅ 完成 | M9-1 拆分（6050 → 788 行为主的 10 个 TU）、M9-2 `Tuning`/`PropTuning`/`DayNightKeys`、M9-3 `THRESHOLDS` 断言 |
+| M10 | ✅ 完成 | 设置持久化、Low/Medium/High（含 4096 阴影）、P6/P7/P9、专属音效、文档同步 |
 
 ### 0.2.2 任务级清单
 
 | 任务 | 状态 | 实际结果 / 遗留 |
 |---|---|---|
-| M0-1 | ⚠️ 部分 | Debug 构建、实机启动、无调试层弹窗已验证；GPU 计时（PIX/Nsight 或 timestamp query）与基线毫秒数未记录，顺延至 M10-1 性能轮次 |
+| M0-1 | ✅ 完成 | Debug 构建、实机启动、无调试层弹窗已验证；timestamp query 计时 + F1 读数 + 基线毫秒数（0.5.1 / 0.5.2） |
 | M0-2 | ✅ 完成 | 删除 Camera/ShaderLib/MaterialLib/TextureLib/Prepass 与 27 个未编译 HLSL；`PsoLib.*` 因依赖 ShaderLib 一并删除（偏差，见 0.2.4） |
 | M0-3 | ✅ 完成 | `RunHeadless` + 输入型 autoPlay（含寻路破柱）+ `StateHash`；额外加入正面/侧面弹反定向用例 |
 | M0-4 | ✅ 完成 | 在用 shader 全部进入 vcxproj `CopyFileToFolders`；`build_C8.bat` 对 NuGet DLL 缺失显式报错 |
@@ -128,11 +129,13 @@
 | M7-3 | ✅ 完成 | Boss 模型/核心/眼睛、血条、小地图图标、死亡下沉；`m7_boss.png` 实机确认 |
 | M8-1/2/3 | ✅ 完成 | 2026-12-04 已生成并转换 |
 | M8-4 | ✅ 完成 | 石材/木材/金属/骨/布料程序化 fbm 细节；`Material::SurfaceType` 自动打标；F1 可关闭 |
-| M8-5 | ⚠️ 部分 | 资产注册、批处理与 README 美术章节完成；模型源文件尚未提交版本库 |
-| M9-1/M9-2/M9-4 | ⏳ 未开始 | `LitShapesApp.cpp` 仍为单文件；数值未集中（M9-4 事件结构暂够用） |
-| M9-3 | ⚠️ 部分 | `M5TEST`/`M6M7TEST` + 三档 × 三种子矩阵 + `tools/run_selftest.bat` 完成；分数阈值未按 M7 定稿回填 |
-| M10-1 | ⚠️ 部分 | `settings.txt` 持久化（灵敏度/Y 反转/Bloom/阴影/材质）完成；4096 阴影画质档未做 |
-| M10-2 | ⚠️ 部分 | 新机制均有视觉 + 镜头 + 现有音效；墓卫/巫妖/Boss 专属音效未做 |
+| M8-5 | ✅ 完成 | 资产注册、批处理、README 美术章节完成；`Models/{warden,lich,boss}` 与 `Models/src/blender/*.glb` 已随提交入库 |
+| M9-1 | ✅ 完成 | 6050 → 788 行；`AppInternal.h` + `Pipeline`/`PostProcess`/`SceneBuilder`/`RenderPools`/`VisualSync`/`ActorVisuals`/`Hud`/`GameFlow` 八个 TU；拆分前后 `StateHash` 逐位一致 |
+| M9-2 | ✅ 完成 | `SurvivalGame::Tuning`、`LitShapesApp::PropTuning` / `DayNightKeys`；F1 可实时调（PropTuning 为构建期）|
+| M9-4 | ✅ 免做 | `Event` 现有 `Type/EnemyIndex/X/Z` 已够用；`ProcessGameEvents()` 已拆到 `GameFlow.cpp` 并按事件分支组织，无需改结构 |
+| M9-3 | ✅ 完成 | `M5TEST`/`M6M7TEST` + 三档 × 三种子矩阵 + `tools/run_selftest.bat`；`THRESHOLDS` 按档位写死分数/时间/破柱/Boss 上下界 |
+| M10-1 | ✅ 完成 | `settings.txt` 持久化（灵敏度/Y 反转/Bloom/阴影/材质/画质档/阴影尺寸）；Low/Medium/High 三档，High 为 4096 阴影（运行时重建） |
+| M10-2 | ✅ 完成 | 新机制均有视觉 + 镜头反馈；新增墓卫/巫妖/Boss/拾取专属程序化音色，效果 voice 8 → 12 |
 | M10-3 | ✅ 完成 | P6 充能音改为 `ExitLoop` 收尾；P7 出生点 11m 硬下限；P9 结算粒子继续消散 |
 | M10-4 | ✅ 完成 | README/CODEBUDDY 已同步 M5–M7 操作、商店、Boss、设置、自测与已知限制 |
 
@@ -268,11 +271,48 @@ M5 完成后（2026-12-10）的三档 × 三种子矩阵（`--selftest`，seed =
 
 ### 0.4.4 下一步
 
-1. **M9-1 拆分**（建议顺序）：`SceneBuilder.cpp` → `RenderPools.cpp` → `VisualSync.cpp` → `Hud.cpp` → `GameFlow.cpp`，每一步单独构建 + `run_selftest.bat`。
-2. **M9-2 数值集中**：`SurvivalGame::Tuning`（编队/攻击带/散布）与 `LitShapesApp::PropTuning` / `DayNightKeys`，并在 F1 暴露。
-3. **M0-1 GPU 计时**：timestamp query 或 PIX/Nsight 基线，补 D6 的 60fps 证据。
-4. **M10-1 画质档**：Low/Medium/High + 4096 阴影资源重建。
-5. **提交与 tag**：提交当前工作区并打 `post-M7`。
+1. ~~**M9-1 拆分**~~ → ✅ 见 0.5。
+2. ~~**M9-2 数值集中**~~ → ✅ 见 0.5。
+3. ~~**M0-1 GPU 计时**~~ → ✅ 见 0.5。
+4. ~~**M10-1 画质档**~~ → ✅ 见 0.5。
+5. **提交与 tag**：提交当前工作区并打 `post-M7`（仍需人工执行，见全局约束 8）。
+
+---
+
+## 0.5 收尾执行记录（2026-12-10，v6）
+
+### 0.5.1 实际完成内容
+
+| 任务 | 实际实现 |
+|---|---|
+| M0-1 | `PostProcess.cpp` 的 `CreateGpuTimers/ReadGpuTimings`：`QUERY_HEAP_TYPE_TIMESTAMP`（每 FrameResource 一对时间戳）+ READBACK 缓冲；`Draw()` 起止各记一次并 `ResolveQueryData`，`Update()` 在该槽 fence 完成后读取并做 0.85/0.15 指数平滑；F1 渲染面板显示 `GPU frame  x.xxx ms`。基线：1280×760 下 Medium（2048 阴影）≈0.54 ms、High（4096 阴影）≈0.59 ms |
+| M9-1 | `LitShapesApp.cpp` 6050 行 → 788 行；新增 `AppInternal.h` + `Pipeline.cpp`(331) / `PostProcess.cpp`(416) / `SceneBuilder.cpp`(719) / `RenderPools.cpp`(560) / `VisualSync.cpp`(940) / `ActorVisuals.cpp`(887) / `Hud.cpp`(611) / `GameFlow.cpp`(971)；`UpdateChargeVisuals` 的悬空声明（从未定义）一并删除；vcxproj 与 `.vcxproj.filters` 同步 |
+| M9-2 | `SurvivalGame::Tuning`（编队半径/漂移/摆动、侧翼分道、后撤半径、攻击距离带、方位夹角、瞄准散布、出生点半径/间距/硬下限、僵尸摆动、墓卫交战带）替换 `SurvivalGame.cpp` 内联字面量；`LitShapesApp::PropTuning`（每类道具碰撞半径）与 `DayNightKeys`（环境光/方向光/雾/曝光端点与黄昏权重）替换 `LitShapesApp.cpp` 内联值；F1「Gameplay Tuning」分组可实时调并 `Reset Tuning` |
+| M9-3 | `RunSelfTest()` 新增 `THRESHOLDS` 断言与按档位的 `bounds` 表（Relaxed 4000–12000/≥40 s/破柱≥3/Boss≥1；Standard 3500–12000/≥30 s/破柱≥3；Nightmare 1000–14000/≥10 s/破柱≥1），`run_selftest.bat` 同步抓取该行 |
+| M10-1 | `QualityPreset` Low/Medium/High：Low 关 Bloom + 关阴影、Medium 2K 阴影、High 4K 阴影；`ApplyShadowMapSize()` 先 `FlushCommandQueue()` 再重建阴影图/DSV/SRV；`settings.txt` 增加 `quality`/`shadowSize`；F1 与暂停菜单均可切换 |
+| M10-2 | 新增程序化音色：墓卫护甲摩擦（再用于预警）、铁板坍塌；巫妖上扬涌音、幽魂啸叫（鬼火）；Boss 次低频咆哮（Intro/Spawn/Defeated）、阶段推进音；碎片拾取双音铃声。一次性效果 voice 8 → 12；`WardenWindup/WardenKilled/LichSpawned/LichCast/LichBoltFired/PickupCollected/BossIntro/BossSpawned/BossPhaseChanged/BossDefeated` 全部改用自己的音色 |
+
+### 0.5.2 验证记录
+
+- 构建：`MSBuild Demos\C8_LitShapes\LitShapes.sln -p:Configuration=Debug -p:Platform=x64` 通过，无警告。
+- 拆分等价性：拆分前后 3 档 × seed 20261209 的 `StateHash` 逐位相同（833014036445758667 / 9204612552110991366 / 18259748356729424008），`score` 与 `time` 也完全一致 → M9-1/M9-2 为纯重构。
+- `M9-2 等价性`：Tuning 重构前后（git stash 对照构建）同一组种子的 `StateHash` 同样逐位相同。
+- 无头矩阵：`tools/run_selftest.bat` 9/9 全绿，五项断言（DETERMINISM / BLOCKTEST / M5TEST / M6M7TEST / THRESHOLDS）全部 PASS，实际数值与 0.4.2 表一致。
+
+| 档位 | 胜利 | 分数范围 | 时间范围 | THRESHOLDS |
+|---|---:|---|---|---|
+| RELAXED | 3/3 | 6074–6115 | 64.5–66.5 s | PASS |
+| STANDARD | 2/3 | 5104–7283 | 74.3–74.5 s | PASS |
+| NIGHTMARE | 2/3 | 1730–8214 | 20.0–83.5 s | PASS |
+
+- 实机：`.screenshots/m9_f1_panel.png`（F1 面板：Quality=High、Shadow Map 4096×4096、GPU frame 0.585 ms）、`.screenshots/m9_gpu_medium.png`（Medium / 2048 / 0.537 ms）、`.screenshots/m9_quality_high.png`（4K 阴影正常渲染，无调试层弹窗）。
+
+### 0.5.3 偏差与遗留
+
+1. **GPU 基线分辨率受限**：本机桌面仅能开出 1280×760 窗口，1080p/60fps（D6）仍需在目标分辨率上用同一行读数复核；方法已就绪。
+2. **PropTuning 只影响构建期**：道具碰撞半径在 `BuildArena()/BuildGraveyard()` 时写入 `mStaticColliders` 并 `SetStaticColliders()` 一次，F1 只显示不热更（热更需要重建场景与碰撞体）。`SurvivalGame::Tuning` 则是每步读取，可实时调。
+3. **ActorVisuals.cpp 仍 887 行**：`UpdateWardenVisuals/UpdateLichVisuals/UpdateBossVisuals` 各自含大量模型 + 特效装配，进一步按 actor 拆分收益递减，本轮停在「按职责分层」。
+4. **提交与 tag 仍需人工执行**（全局约束 8）。
 
 ---
 
@@ -280,11 +320,22 @@ M5 完成后（2026-12-10）的三档 × 三种子矩阵（`--selftest`，seed =
 
 ### 1.1 代码规模与分层
 
+> 行数为 M9-1 拆分后（2026-12-10）的现状；拆分前的单文件版本（5941 行）已不存在。
+
 | 文件 | 行数 | 职责 |
 |---|---:|---|
-| `Demos/C8_LitShapes/LitShapesApp.cpp` | 5941 | 渲染整合：相机、输入、场景构建、固定渲染池、HUD/小地图/商店/Boss 血条、昼夜光照、事件→演出 |
-| `Demos/C8_LitShapes/SurvivalGame.cpp` | 4423 | 纯 CPU 模拟：状态机、难度、玩家、骷髅/僵尸/墓卫/巫妖/Boss、掉落与商店、碰撞、计分 |
-| `Demos/C8_LitShapes/ProceduralAudio.cpp` | 641 | XAudio2 程序化音效 |
+| `LitShapesApp.cpp` | 788 | 入口、`Initialize`、`Update`、`Draw`、`--selftest` |
+| `GameFlow.cpp` | 971 | 开局/重开/暂停/热键/事件分派/设置与成绩读写 |
+| `VisualSync.cpp` | 940 | 相机、输入、CB 上传、玩家与天空同步、拖尾粒子 |
+| `ActorVisuals.cpp` | 887 | 敌人/投射物/仪式柱/特效可视同步 |
+| `SceneBuilder.cpp` | 719 | 材质、竞技场、墓园、天穹、仪式柱、模型实例与碰撞体 |
+| `Hud.cpp` | 611 | ImGui 菜单/HUD/小地图/商店/Boss 血条/F1 面板 |
+| `RenderPools.cpp` | 560 | 渲染池构建、绘制辅助 |
+| `PostProcess.cpp` | 416 | HDR/Bloom/合成、阴影贴图、画质档、GPU 计时 |
+| `Pipeline.cpp` | 331 | 根签名、PSO、Shader、FrameResource、描述符堆 |
+| `AppInternal.h` | 171 | 拆分后共享的内部助手 |
+| `Demos/C8_LitShapes/SurvivalGame.cpp` | 4437 | 纯 CPU 模拟：状态机、难度、玩家、骷髅/僵尸/墓卫/巫妖/Boss、掉落与商店、碰撞、计分 |
+| `Demos/C8_LitShapes/ProceduralAudio.cpp` | 805 | XAudio2 程序化音效（含墓卫/巫妖/Boss/拾取专属音色） |
 | `Shaders/SharedTypes.h` | 421 | C++/HLSL 共享结构唯一来源 |
 | `Shaders/BasicLit.hlsl` | 138 | 受光物体、程序化地面、逐实例 alpha、距离雾 |
 | `Shaders/GameFX.hlsl` | 274 | 全部无光照/加法特效（`FX_*` 分支，含 `FX_LINE`/`FX_HEX`）+ 程序化天穹 |
@@ -373,11 +424,11 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 
 ---
 
-## 3. M0 — 基线、清理与验证脚手架（⚠️ 基本完成，M0-1 的 GPU 计时遗留）
+## 3. M0 — 基线、清理与验证脚手架（✅ 已完成；GPU 计时见 0.5.1）
 
 **目标**：在动任何功能前，把仓库变成「可安全施工」的状态：能一键构建、能在不启动 GPU 的情况下跑模拟、有明确的回归基线。
 
-### M0-1 建立基线构建与冒烟流程
+### M0-1 建立基线构建与冒烟流程 — ✅ 已完成（GPU 计时见 0.5.1）
 
 - **目标**：确认当前 `main` 可构建、可运行，并记录基线；**建立后续所有性能验收所依赖的 GPU 计时方法**。
 - **改动点**：`build_C8.bat`（不改逻辑）、新增 `tools/verify_baseline.md`（或写入 README 的调试章节）
@@ -877,7 +928,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 
 ---
 
-## 11. M8 — 美术资源制作（✅ M8-1/2/3/4/5 均已完成；模型源文件仍待提交）
+## 11. M8 — 美术资源制作（✅ M8-1/2/3/4/5 均已完成；模型源文件已入库）
 
 **目标**：新敌人与 Boss 的 Blender 程序化模型；用 shader 内的程序化细节提升现有材质（不引入纹理）。
 
@@ -988,11 +1039,11 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 
 ---
 
-## 12. M9 — 代码可维护性（⚠️ M9-3 完成；M9-1/M9-2/M9-4 未做）
+## 12. M9 — 代码可维护性（✅ M9-1/M9-2/M9-3 完成；M9-4 经评估暂不需要，见 0.2.2）
 
 **目标**：在功能扩张后保持代码可读、可调、可验证。
 
-### M9-1 拆分 `LitShapesApp.cpp`
+### M9-1 拆分 `LitShapesApp.cpp` — ✅ 已完成（见 0.5.1）
 
 - **目标**：3583 行单文件拆成职责清晰的编译单元。
 - **改动点**：新增 `Demos/C8_LitShapes/` 下的多个 `.cpp/.h`，从 `LitShapesApp.cpp` 迁出实现
@@ -1013,7 +1064,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 - **依赖**：建议在 M4–M7 完成后做（否则会反复搬代码）；若想提前做，至少等 M1/M2 稳定
 - **风险**：大文件重构易引入回归 → 分小步 + 每步构建 + 实机验证
 
-### M9-2 数值配置化
+### M9-2 数值配置化 — ✅ 已完成（见 0.5.1）
 
 - **目标**：把散落在 `.cpp` 里的硬编码数值集中起来。
 - **改动点**：`SurvivalGame.h`（常量已较集中）、`SurvivalGame.cpp`（编队半径、攻击距离带、方位夹角、散布等内联数值）、`LitShapesApp.cpp`（道具碰撞半径、材质颜色、昼夜光照关键值）
@@ -1026,7 +1077,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 - **依赖**：无
 - **风险**：无
 
-### M9-3 模拟自测扩展
+### M9-3 模拟自测扩展 — ✅ 已完成（含 `THRESHOLDS` 阈值回填，见 0.5.1）
 
 - **目标**：把 `--selftest` 变成真正的回归网。
 - **改动点**：`SurvivalGame.cpp`（`RunHeadless`）、新增 `tools/selftest_cases.md` 或脚本
@@ -1056,11 +1107,11 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 
 ---
 
-## 13. M10 — 游戏体验打磨（⚠️ M10-1/2 部分，M10-3/4 完成）
+## 13. M10 — 游戏体验打磨（✅ M10-1/2/3/4 全部完成）
 
 **目标**：补齐设置项与反馈细节，把新增机制的演出做到位。
 
-### M10-1 设置项与持久化
+### M10-1 设置项与持久化 — ✅ 已完成（含 Low/Medium/High 与 4096 阴影）
 
 - **改动点**：`LitShapesApp.cpp`（菜单/F1 面板、新增 `settings.txt` 读写）
 - **做法**：
@@ -1071,7 +1122,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 - **依赖**：M2, M3
 - **风险**：无
 
-### M10-2 反馈与演出
+### M10-2 反馈与演出 — ✅ 已完成（专属音效见 0.5.1）
 
 - **改动点**：`LitShapesApp.cpp`、`Shaders/GameFX.hlsl`、`ProceduralAudio.cpp`
 - **做法**：
@@ -1098,10 +1149,10 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 
 ### M10-4 文档同步
 
-- **改动点**：`README.md`、`CODEBUDDY.md`
+- **改动点**：`README.md`、`AGENTS.md`（原 `CODEBUDDY.md` 开发指南的替代文件）
 - **做法**：
   1. README：操作表（新增格挡/大招/商店按键、`T` 同种子重开）、规则与节奏（魂火槽、碎片、强化、墓卫/巫妖/Boss）、HUD 说明、随机种子说明、最佳成绩重置说明、已知限制更新（阴影/Bloom 已有）、调参章节（新 `Tuning` 结构）。
-  2. CODEBUDDY.md：新增 `Common/PostProcess`、阴影通道、`--selftest`、拆分后的文件职责、新增 shader 暂存要求。
+  2. 开发指南（现为 `AGENTS.md`）：记录 `Common/PostProcess`、阴影通道、`--selftest`、拆分后的文件职责和 Shader 暂存要求。
 - **验收**：文档与代码逐条一致（沿用 REVIEW_REPORT 的核对方式）。
 - **依赖**：全部
 - **风险**：无
@@ -1126,7 +1177,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 | Q10 | M1-2 是否实现渲染插值 | `FixedDt = 1/120` 在 144Hz/165Hz 屏上必然产生拍频抖动（R13）。插值需给 `Player`/`Enemy`/`Zombie` 补 `PrevX`/`PrevZ`，并与 M5-1 的 `ActorBase` 重构协调 | **实现插值**（推荐）：`Fireball`/`Bolt` 已有 `PrevX`/`PrevZ` 可复用，成本主要在三个结构体补字段 |
 | Q11 | GPU 计时用外部工具还是内置 timestamp query | M0-1 需要建立 GPU 耗时测量方法；外部工具（PIX / Nsight Perf）精度高但依赖开发机环境，内置 query 需写代码但可随 F1 面板长期使用 | 先用 PIX / Nsight Perf 出基线；M10-1 画质档位调优时再考虑把 timestamp query 做进 F1 面板 |
 
-> **状态（2026-12-10）**：Q1 已落地格挡 `Q`/鼠标中键、大招 `E`、同种子重开 `T`（商店 `1/2/3` 待 M6）；Q3 已采用「骷髅投影」；Q10 已实现插值；Q11 仍未建立 GPU 计时，顺延至 M10-1；Q2/Q4/Q5 随 M6/M7 再决定。
+> **状态（2026-12-10，v6）**：Q1 已落地格挡 `Q`/鼠标中键、大招 `E`、同种子重开 `T`、商店 `1/2/3` + `Space`；Q2 采用「Boss 战开始回 1 血」；Q3 采用「骷髅投影」；Q4 采用等级制可多次购买；Q5 采用「结算后粒子继续消散」；Q10 已实现插值；Q11 采用内置 timestamp query（F1 面板 `GPU frame`），未引入 PIX/Nsight 依赖。Q6（Gamepad）/Q8（CI）/Q9（新依赖）按默认值不做。
 
 ---
 
@@ -1140,7 +1191,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 | R4 | 敌人结构重构引入行为回归 | 现有骷髅/僵尸行为变化，违反 D12 | `--selftest` 的 `StateHash` 前后对比（**仅适用于 M5-1**；M5-4 起的任务 hash 变化是预期的） |
 | R5 | 阴影采样器未绑定 | 阴影全黑或调试层报错 | ✅ 已解决：`Draw()` 同时绑定 CbvSrvUav 与 SamplerHeap |
 | R6 | 阴影贴图覆盖范围外出现黑块 | 远处画面错误 | ✅ 已解决：BasicLit 在采样前做 UV/Z 范围判断 |
-| R7 | 性能超出预算（D6） | 低于 60fps | 画质档位（M10-1）；Bloom 半分辨率；阴影 2048；程序化噪声控制 octaves；**用 M0-1 建立的 GPU 计时方法实测，不用帧时间代替** |
+| R7 | 性能超出预算（D6） | 低于 60fps | ✅ 已具备手段：Low/Medium/High 画质档（2K/4K 阴影可切）、Bloom 半分辨率、噪声 octaves ≤4；F1 的 `GPU frame` 直接读 timestamp query，不用帧时间代替 |
 | R8 | 新增内容叠加导致难度失衡 | 三档难度不可玩 | 不改现有数值（D12），只调新增内容的数值；实机验证三档；**M5-4 需给出可量化判据**（如 autoPlay 存活时间变化幅度），否则无法判定是否需要回退 |
 | R9 | 弹反/大招/强化让游戏过易 | 挑战性下降 | 属新增能力的预期结果；后续可单独做平衡轮次（不在本轮） |
 | R10 | 大文件重构与功能开发冲突 | 合并冲突、回归 | M9-1 放在功能稳定后；分小步重构；每里程碑打 tag（全局约束 8） |
@@ -1150,7 +1201,7 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 | R14 | 误删活模块导致构建失败 | M0-2 清理后无法编译 | ✅ 已处理：活模块已核实保留；`PsoLib.*` 因 `#include "ShaderLib.h"` 实际提前删除（与 v2 计划不同，无功能影响） |
 | R15 | `--selftest` 的 autoPlay AI 无法推进到终局 | 破柱/商店/Boss/Victory 断言恒为 FAIL，M6/M7 失去回归网 | ✅ 已满足：autoPlay 含「寻路到最近存活仪式柱并攻击」，Standard/Relaxed 可通关；M9-3 以此为前提 |
 | R16 | 清理后的构建脚本静默失败 | 新克隆仓库缺 DLL，运行时才崩溃 | ✅ 已处理：`build_C8.bat` 对 `D3D12Core.dll` 缺失显式报错并退出 |
-| R17 | GPU 耗时未实测 | 无法证明 HDR/阴影满足 D6 的 60fps 预算 | 在 M10-1 性能轮次补 timestamp query 或 PIX/Nsight 基线，并把结果写入本文档 0.2 章 |
+| R17 | GPU 耗时未实测 | 无法证明 HDR/阴影满足 D6 的 60fps 预算 | ✅ 已解决：timestamp query 接入 F1，基线 1280×760 下 Medium 0.54 ms / High 0.59 ms（0.5.1）；**1080p 仍需在目标分辨率复核**（0.5.3） |
 | R18 | autoPlay 不天然触发格挡/弹反 | 自测对 M4 的覆盖不足 | ✅ 已缓解：新增 `BLOCKTEST` 定向用例（正面必须反弹且无伤、侧面必须命中） |
 
 ---
@@ -1159,23 +1210,23 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 
 | 里程碑 | 状态 | 关键验收 | 实际结论 / 遗留 |
 |---|---|---|---|
-| M0 | ⚠️ 基本完成 | 一键构建（新克隆仓库失败模式显式）；死代码清理后行为不变；`--selftest` 可跑且 AI 能推进到破柱；**GPU 计时方法已建立并记录基线** | 构建/启动/清理/自测/脚本显式失败均已达成；`PsoLib.*` 已提前删除（偏差）；GPU 计时与基线毫秒数**未建立** |
+| M0 | ✅ 完成 | 一键构建（新克隆仓库失败模式显式）；死代码清理后行为不变；`--selftest` 可跑且 AI 能推进到破柱；GPU 计时方法已建立并记录基线 | 构建/启动/清理/自测/脚本显式失败均已达成；`PsoLib.*` 已提前删除（偏差）；timestamp query 已接入 F1 面板，1280×760 基线 Medium 0.54 ms / High 0.59 ms（1080p 待目标机复核） |
 | M1 | ✅ 完成 | 同种子 + 同输入 → 同 `StateHash`；仪式柱随种子变化；墓园不变；`T` 同种子重开；成绩 v2 可识别；60/144Hz 无抖动 | 三档多种子 `DETERMINISM PASS`；144Hz 未单独实测，但已实现插值（代码层面消除拍频） |
-| M2 | ✅ 完成 | HDR + Bloom + 色调映射正常；昼夜三时段曝光合理；1080p 中端卡 60fps | 实机截图验证白天曝光；夜晚/黄昏未截图确认；GPU 耗时未实测 |
-| M3 | ✅ 完成 | 太阳/月亮阴影正确；PCF 软化；点光不受影响；范围外无黑块；GPU 预算 | 白天阴影方向/长度截图验证；夜晚光照未确认；GPU 耗时未实测 |
+| M2 | ✅ 完成 | HDR + Bloom + 色调映射正常；昼夜三时段曝光合理；1080p 中端卡 60fps | 实机截图验证白天曝光；夜晚/黄昏未截图确认；GPU 耗时已由 M0-1 的 timestamp query 覆盖（见 0.5.1/0.5.3） |
+| M3 | ✅ 完成 | 太阳/月亮阴影正确；PCF 软化；点光不受影响；范围外无黑块；GPU 预算 | 白天阴影方向/长度截图验证；夜晚光照未确认；GPU 耗时已由 `m9_gpu_medium.png` / `m9_f1_panel.png`（2K vs 4K 阴影）记录 |
 | M4 | ✅ 完成 | 格挡/完美格挡/弹反可玩且有反馈；魂火槽累积与大招生效 | `BLOCKTEST PASS`（正面反弹无伤、侧面命中）；护盾/新星/HUD/音效已接入 |
 | M5 | ✅ 完成 | 墓卫、巫妖行为符合设计；AI 改进；`DifficultyAt()` 不变；三档可玩；定向精英断言 | `M5TEST PASS`；三档 × 三种子 `DETERMINISM PASS`；实机截图确认；未做 `ActorBase` 抽取（0.3.3） |
 | M6 | ✅ 完成 | 掉落与拾取正确；商店冻结与购买生效；选项种子可复现；商店期间事件可达 | `M6M7TEST shop=PASS`；`m6_shop.png` 实机确认；购买音效由 UI 直接播放（事件时序见 0.4.3） |
 | M7 | ✅ 完成 | 破柱进 Boss 战；三阶段可击败；Victory 记录时间 | `M6M7TEST boss=PASS`；三档矩阵 7/9 通关（见 0.4.2）；`m7_boss.png` 确认外观 |
 | M8 | ✅ 完成 | 三类新模型生成并转换；程序化材质；模型缺失回退；README 美术章节 | 模型、材质、README 均完成；`Models/{warden,lich,boss}` 与 GLB 待提交 |
-| M9 | ⚠️ 部分 | 单文件行数下降；数值集中；自测用例全绿（每条断言有阈值或标注仅复现） | M9-3 完成（`run_selftest.bat` 9 例全绿）；M9-1/M9-2 未做；分数阈值待回填 |
-| M10 | ⚠️ 部分 | 设置可持久化；三层反馈齐备；文档一致 | 设置持久化、P6/P7/P9、文档完成；专属音效与 4096 画质档未做 |
+| M9 | ✅ 完成 | 单文件行数下降；数值集中；自测用例全绿（每条断言有阈值或标注仅复现） | `LitShapesApp.cpp` 6050 → 788 行，按职责拆为 8 个 TU + `AppInternal.h`；`Tuning`/`PropTuning`/`DayNightKeys` 已集中并可 F1 调参；`THRESHOLDS` 阈值已按 M7 定稿回填（0.5.2） |
+| M10 | ✅ 完成 | 设置可持久化；三层反馈齐备；文档一致 | 设置持久化（含画质档）、Low/Medium/High 三档与 4096 阴影、P6/P7/P9、墓卫/巫妖/Boss/拾取专属音效、README/CODEBUDDY 均已同步 |
 
 ---
 
 ## 17. 建议执行顺序
 
-1. **M0**（基线、清理、自测入口、资源暂存、GPU 计时方法）— 必做前置 → **⚠️ 基本完成，GPU 计时遗留**
+1. **M0**（基线、清理、自测入口、资源暂存、GPU 计时方法）— 必做前置 → **✅ 已完成（GPU 计时见 0.5）**
 2. **M1**（种子与可复现）— 后续所有玩法改动的验证基础 → **✅ 已完成**
 3. **M2 → M3**（HDR/Bloom → 阴影）— 渲染升级，两阶段可独立验证 → **✅ 已完成**
 4. **M4**（格挡/弹反 + 大招）— 战斗基础 → **✅ 已完成**
@@ -1183,11 +1234,11 @@ M0 基线与清理 ──┬─> M1 随机种子与可复现 ──┬─> M4 �
 6. **M5**（墓卫、巫妖、AI）→ **✅ 已完成**
 7. **M6**（掉落 + 商店）→ **✅ 已完成**
 8. **M7**（Boss）→ **✅ 已完成**
-9. **M9**（可维护性）→ **⚠️ M9-3 完成；M9-1/M9-2 留待专项**
-10. **M10**（体验打磨 + 文档同步）→ **⚠️ 设置/P6/P7/P9/文档完成；专属音效与 4096 画质档未做**
+9. **M9**（可维护性）→ **✅ 已完成**
+10. **M10**（体验打磨 + 文档同步）→ **✅ 已完成**
 
 每个里程碑结束时：Debug 构建通过 + 调试层无报错 + 从 `bin/` 实机确认 + `--selftest` 通过 + README/CODEBUDDY 同步 + **打 tag**（全局约束 8）。
 
 **建议的可交付切分**：第一个增量 M0–M4 + M8-4（HDR/阴影/格挡/大招/材质细节）；第二个增量 M5–M7（墓卫/巫妖/AI、掉落与商店、终局 Boss），已于 2026-12-10 完成并通过 `tools/run_selftest.bat` 9 例矩阵。
 
-**当前进度**：M0–M8 与 M9-3/M10 收尾已完成；剩余为 M9-1 拆分、M9-2 数值集中、M0-1 GPU 计时、M10-1 画质档与 M10-2 专属音效。开工前建议先提交当前工作区并打 tag `post-M7`。
+**当前进度**：M0–M10 全部任务（含 M9-1 拆分、M9-2 数值集中、M0-1 GPU 计时、M10-1 画质档、M10-2 专属音效）已于 2026-12-10 完成，`tools/run_selftest.bat` 9 例全绿。剩余动作只有人工的「提交当前工作区并打 tag」（全局约束 8）。第 14 章 Q6（Gamepad）、Q8（CI）、Q9（第三方依赖）按默认值保持不做。

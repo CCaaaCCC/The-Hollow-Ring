@@ -208,12 +208,19 @@
     <ClCompile Include="..\..\External\imgui\backends\imgui_impl_dx12.cpp" />
     <ClCompile Include="..\..\External\imgui\backends\imgui_impl_win32.cpp" />
     <ClCompile Include="..\..\External\imgui\imgui.cpp" />
-    <ClCompile Include="..\..\External\imgui\imgui_demo.cpp" />
     <ClCompile Include="..\..\External\imgui\imgui_draw.cpp" />
     <ClCompile Include="..\..\External\imgui\imgui_tables.cpp" />
     <ClCompile Include="..\..\External\imgui\imgui_widgets.cpp" />
     <ClCompile Include="LitShapesApp.cpp" />
     <ClCompile Include="FrameResource.cpp" />
+    <ClCompile Include="SceneBuilder.cpp" />
+    <ClCompile Include="Pipeline.cpp" />
+    <ClCompile Include="PostProcess.cpp" />
+    <ClCompile Include="RenderPools.cpp" />
+    <ClCompile Include="VisualSync.cpp" />
+    <ClCompile Include="ActorVisuals.cpp" />
+    <ClCompile Include="Hud.cpp" />
+    <ClCompile Include="GameFlow.cpp" />
     <ClCompile Include="SurvivalGame.cpp" />
     <ClCompile Include="ProceduralAudio.cpp" />
   </ItemGroup>
@@ -283,6 +290,7 @@
     </CopyFileToFolders>
     <ClInclude Include="LitShapesApp.h" />
     <ClInclude Include="FrameResource.h" />
+    <ClInclude Include="AppInternal.h" />
     <ClInclude Include="SurvivalGame.h" />
     <ClInclude Include="ProceduralAudio.h" />
   </ItemGroup>

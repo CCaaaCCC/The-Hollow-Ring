@@ -1001,9 +1001,10 @@ def build_boss(b):
     b.cyl('boneDark', 0.16, 0.16, 0.24, (0, 3.66, 0), seg=8)
     b.sphere('bone', 0.38, (0, 3.98, 0.02), (0.95, 1.05, 1.05), u=12, v=8)
     b.box('bone', (0.44, 0.24, 0.40), (0, 3.74, 0.14))
+    # Eye sockets only: LitShapesApp::BuildBoss() adds the two larger glowing
+    # eyes in C++, so keeping emissive boxes here would double the highlights.
     for s in (-1, 1):
         b.box('boneDark', (0.14, 0.12, 0.06), (s * 0.15, 4.00, 0.40))
-        b.box('core', (0.07, 0.06, 0.03), (s * 0.15, 4.00, 0.435))
     b.box('boneDark', (0.06, 0.10, 0.05), (0, 3.88, 0.42))
 
     b.torus('crown', 0.34, 0.05, (0, 4.30, 0), (0, 0, 0), 16, 5)
