@@ -782,7 +782,7 @@ void LitShapesApp::LoadSettings()
 
     std::string line;
     std::getline(fin, line);
-    if (line != "v1")
+    if (line != "v1" && line != "v2")
         return;
 
     UINT requestedShadowSize = mShadowMapSize;
@@ -826,6 +826,12 @@ void LitShapesApp::LoadSettings()
             iss >> value;
             mShadowsEnabled = value != 0;
         }
+        else if (key == "vsync")
+        {
+            int value = 1;
+            iss >> value;
+            mVSyncEnabled = value != 0;
+        }
         else if (key == "materials")
         {
             int value = 1;
@@ -863,7 +869,7 @@ void LitShapesApp::SaveSettings()
     if (!fout)
         return;
 
-    fout << "v1\n";
+    fout << "v2\n";
     fout << "sensitivity " << mMouseSensitivity << "\n";
     fout << "invertY " << (mInvertY ? 1 : 0) << "\n";
     fout << "bloom " << (mBloomEnabled ? 1 : 0) << "\n";
@@ -871,6 +877,7 @@ void LitShapesApp::SaveSettings()
     fout << "bloomThreshold " << mBloomThreshold << "\n";
     fout << "exposure " << mExposure << "\n";
     fout << "shadows " << (mShadowsEnabled ? 1 : 0) << "\n";
+    fout << "vsync " << (mVSyncEnabled ? 1 : 0) << "\n";
     fout << "materials " << (mProceduralMaterials ? 1 : 0) << "\n";
     fout << "quality " << (int)mQuality << "\n";
     fout << "shadowSize " << mShadowMapSize << "\n";

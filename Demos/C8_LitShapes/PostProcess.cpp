@@ -411,6 +411,7 @@ void LitShapesApp::DrawPostProcessing()
     bindPostCB(mSceneColorSrv, bloomIndex,
                XMFLOAT4(mBloomEnabled ? mBloomIntensity : 0.0f,
                         mExposure * nightLift,
-                        (mDebugShadowMap && mShadowsEnabled) ? 1.0f : 0.0f, 0.0f));
+                        (mDebugShadowMap && mShadowsEnabled) ? 1.0f : 0.0f,
+                        mDaylight));
     drawFullscreen();
 }

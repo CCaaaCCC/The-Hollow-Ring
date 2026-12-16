@@ -6,6 +6,16 @@
 > 说明：本轮仅移除了确认无引用的计时成员和 ImGui Demo 编译项，并同步更新本报告及当时的开发指南（原 `CODEBUDDY.md`，现已由 `AGENTS.md` 取代）中的构建说明；没有删除第三方源码、历史文档或旧模型资产，也没有覆盖已有的工作区改动。  
 >
 > 修订：本版根据代码复核修正了 BOSS-04 的可见性描述，补充 BOSS-03/GAME-02 的实现细节与风险，并将“修复优先级建议”展开为可执行的分阶段顺序。
+>
+> **历史文档（已归档，2026-12-16；原根目录 `PROJECT_AUDIT.md`）**：本文记录 2026-12-10 的审查基线与当时问题清单，其中多项问题已在后续代码中处理；当前实现与规范请以 [README.md](../../README.md) 和 [AGENTS.md](../../AGENTS.md) 为准。
+
+## 后续处理状态（2026-12-16 代码复核）
+
+以下结论基于当前源码静态核对，未在本次文档整理中重新构建或实机验证：
+
+- **已处理**：BOSS-01（`Step()` 快照 Boss `PrevX/PrevZ`）、BOSS-02（模拟与渲染共用 `BossRiseTime`）、BOSS-03（Blender 模型仅保留眼窝，眼部亮点由 C++ 独立发光球绘制）、BOSS-04（`Boss` 默认值统一为 `BossMaxHealth`）、BOSS-05（登场粒子与闪光/震动参数已下调）、GAME-02（`SanitizeTuning()` / `ClampTuning()` 并在 F1 面板调用）、GAME-03（`BeginBossIntro()` 清空玩家弹体与碎片，`SpawnBoss()` 再次清空弹体）、QA-01 的无头部分（`M6M7TEST` 含 `interp` / `clear` 子断言）。
+- **仍需保留关注**：GAME-01（难度与“绕圈跑”平衡风险，当前按设计保留）；死代码/文档清理候选（`BasicColor.hlsl`、旧 `.m3d` 资产、`LoadM3d`/`LoadSimpleModelGeometry` 等）尚未删除。
+- **仍需人工确认**：DOC-01 中 Boss 战实机截图证据、BOSS-03/BOSS-05 的最终视觉观感，无法仅凭代码复核确认。
 
 ## 总结
 

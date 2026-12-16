@@ -53,6 +53,10 @@ public:
     static const int SwapChainBufferCount = 2;
 
 protected:
+    // Waits for a specific GPU fence without allowing a lost/hung device to
+    // block the window thread forever.
+    void WaitForFenceValue(UINT64 fenceValue);
+
     virtual void CreateRtvAndDsvDescriptorHeaps();
 	virtual void OnResize(); 
 	virtual void Update(const GameTimer& gt)=0;
@@ -99,7 +103,7 @@ protected:
 	bool      mMaximized = false;  // is the application maximized?
 	bool      mResizing = false;   // are the resize bars being dragged?
 
-	// Used to keep track of the “delta-time? and game time (?4.4).
+	// Tracks elapsed and paused time used by the game loop.
 	GameTimer mTimer;
 
     Microsoft::WRL::ComPtr<IDXGIFactory6> mdxgiFactory;
@@ -109,6 +113,7 @@ protected:
 
     Microsoft::WRL::ComPtr<ID3D12Fence> mFence;
     UINT64 mCurrentFence = 0;
+    bool mGpuFenceFailure = false;
 	
     Microsoft::WRL::ComPtr<ID3D12CommandQueue> mCommandQueue;
     Microsoft::WRL::ComPtr<ID3D12CommandAllocator> mDirectCmdListAlloc;

@@ -369,6 +369,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> mShadowMap;
     uint32_t mShadowMapSrv = 0;
     bool mShadowsEnabled = true;
+    bool mVSyncEnabled = true;
     bool mDebugShadowMap = false;
     bool mProceduralMaterials = true;
     QualityPreset mQuality = QualityPreset::Medium;

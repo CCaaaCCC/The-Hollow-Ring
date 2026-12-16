@@ -112,8 +112,22 @@ float4 PSComposite(VSOut pin) : SV_Target
     float3 color = SampleSource(sceneIndex, pin.UV);
     color += SampleSource(bloomIndex, pin.UV) * bloomIntensity;
     color *= exposure;
+
+    // A restrained cool night / warm day grade strengthens the existing
+    // day-night cycle without adding another render pass or texture lookup.
+    const float daylight = saturate(gMiscFloat4.w);
+    const float3 nightTint = float3(0.92f, 0.97f, 1.08f);
+    const float3 dayTint = float3(1.05f, 1.01f, 0.95f);
+    color *= lerp(nightTint, dayTint, daylight);
+
     // The scene was authored for direct display output, so the ACES shoulder
     // alone is applied; a second gamma pass would wash the whole frame out.
     color = ACESFilm(color);
+
+    // A subtle vignette keeps attention on the centre while leaving the HUD
+    // crisp (ImGui is composed after this scene pass).
+    const float2 centeredUv = pin.UV * 2.0f - 1.0f;
+    const float vignette = smoothstep(0.35f, 1.55f, dot(centeredUv, centeredUv));
+    color *= 1.0f - 0.13f * vignette;
     return float4(color, 1.0f);
 }

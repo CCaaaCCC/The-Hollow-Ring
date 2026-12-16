@@ -1,8 +1,8 @@
 # The Hollow Ring
 
-一个基于 DirectX 12 的恐怖动作生存小游戏原型。玩家是一名持剑骑士，可以探索整座荒野墓园：左键 / `J` 挥剑近战，右键 / `K` 发射魂火弹；骷髅与僵尸都拥有生命值、可被击杀并计入分数。墓园中散落着 4–6 根仪式柱，靠近会触发守卫波次；每摧毁一根柱子会打开一次**三选一魂火商店**，用击杀掉落的魂火碎片购买强化。全部柱子摧毁后，终局 **Boss「THE HOLLOW KING」** 从仪式环中升起，击败它才算通关。骷髅会环绕、蓄力并发射火球，随存活时间增至最多 6 个；死者会从土里爬起，化作 0–3 只追击的僵尸（Risen），被击杀后经过补员延迟重新爬出。除普通敌人外，墓园里还会出现**墓卫**（蓄力后直线冲锋的重甲精英）与**巫妖**（保持距离、投放诅咒法阵并发射可弹反鬼火弹的悬浮施法者）。玩家按 Shift 可以魂火冲刺，短暂无敌并拉开距离；按住 `Q` 可以格挡正面火球并弹反；魂火槽满后按 `E` 释放魂火新星。启动菜单可选择 RELAXED / STANDARD / NIGHTMARE 三档难度并开始游戏，各档有独立的最佳分数与最佳通关时间。场景有 120 秒一轮的昼夜更替：白天骷髅攻击节奏变慢并变得半透明，僵尸也会减速；夜晚恢复凶性。玩家承受 3 次命中后结束本局，分数由存活时间、击杀和破柱奖励组成。
+一个基于 DirectX 12 的恐怖动作生存小游戏原型。玩家是一名持剑骑士，可以探索整座荒野墓园：左键 / `J` 挥剑近战，右键 / `K` 发射魂火弹；骷髅与僵尸都拥有生命值、可被击杀并计入分数。墓园中散落着 4–6 根仪式柱，靠近会触发守卫波次；每摧毁一根**非最终柱子**会打开一次**三选一魂火商店**，用击杀掉落的魂火碎片购买强化。全部柱子摧毁后，终局 **Boss「THE HOLLOW KING」** 从仪式环中升起，击败它才算通关。骷髅会环绕、蓄力并发射火球，随存活时间增至最多 6 个；死者会从土里爬起，化作 0–3 只追击的僵尸（Risen），被击杀后经过补员延迟重新爬出。除普通敌人外，墓园里还会出现**墓卫**（蓄力后直线冲锋的重甲精英）与**巫妖**（保持距离、投放诅咒法阵并发射可弹反鬼火弹的悬浮施法者）。玩家按 Shift 可以魂火冲刺，短暂无敌并拉开距离；按住 `Q` 可以格挡正面火球并弹反；魂火槽满后按 `E` 释放魂火新星。启动菜单可选择 RELAXED / STANDARD / NIGHTMARE 三档难度并开始游戏，各档有独立的最佳分数与最佳通关时间。场景有 120 秒一轮的昼夜更替：白天骷髅攻击节奏变慢并变得半透明，僵尸也会减速；夜晚恢复凶性。玩家初始有 3 点生命；生命归零后结束本局（可通过商店强化提高生命上限），分数由存活时间、击杀和破柱奖励组成。
 
-项目源自 Frank Luna《Introduction to 3D Game Programming with DirectX 12》风格的示例框架，`Common/` 是可复用的应用与渲染基础设施，`Demos/C8_LitShapes/` 是当前完整游戏。全部场景模型（骑士、僵尸、墓碑、十字架、枯树、陵墓、铁栅栏、方尖碑、石灯笼、仪式石柱、仪式柱）都由 `tools/blender_assets.py` 在 Blender 中程序化建模，仓库不依赖任何外部美术下载。
+项目源自 Frank Luna《Introduction to 3D Game Programming with DirectX 12》风格的示例框架，`Common/` 是可复用的应用与渲染基础设施，`Demos/C8_LitShapes/` 是当前完整游戏。除骷髅沿用书例资源 `Models/skull.txt` 外，玩家骑士、僵尸、墓卫、巫妖、Boss、仪式柱与全部墓园道具（墓碑、十字架、枯树、陵墓、铁栅栏、方尖碑、石灯笼、仪式石柱）均由 `tools/blender_assets.py` 在 Blender 中程序化建模，仓库不依赖任何外部美术下载。
 
 更具体的开发规范、构建命令和回归流程见 [AGENTS.md](AGENTS.md)。
 
@@ -76,7 +76,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 | 输入 | 行为 |
 |---|---|
 | `Space` | 启动菜单开始游戏；Paused 恢复；GameOver / Victory 重开 |
-| 鼠标左键点击 / `A` `D` / `←` `→` | 启动菜单切换难度档位 |
+| 鼠标左键点击难度选项 / `A` `D` / `←` `→` | 启动菜单切换难度档位 |
 | `WASD` / 方向键 | 相对镜头方向在地面移动 |
 | 鼠标左键 / `J` | 近战挥剑（沿移动/冲刺朝向的 110° 扇形，冷却 0.45 秒） |
 | 鼠标右键 / `K` | 发射魂火弹（沿镜头前向，冷却 0.8 秒，最多 4 发） |
@@ -89,20 +89,28 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 | `T` | Paused / GameOver / Victory 时用当前种子重开（复现同一局） |
 | `M` | Paused / GameOver / Victory 时返回启动菜单，可重新选择难度 |
 | `1` / `2` / `3` | 破柱商店中购买对应强化；`Space` 继续 |
-| `F1` | 显示 / 隐藏调试面板（含鼠标灵敏度、Y 轴反转、Bloom/阴影开关，自动保存到 `bin/settings.txt`） |
+| `F1` | 显示 / 隐藏调试面板（含画质、垂直同步、GPU 帧耗时等渲染设置，自动保存到 `bin/settings.txt`） |
 | 窗口关闭 / Alt+F4 | 退出 |
 
 补充说明：
 
 - 失去窗口焦点或最小化会自动暂停，重新回到窗口后需要手动恢复。
 - 开始 / 暂停 / 结算三个界面都提供 QUIT 按钮，可以直接退出游戏。
-- Paused / GameOver 界面的 CHANGE FATE（`M`）会回到启动菜单重新选难度；暂停时返回会把当前分数计入该难度最佳成绩（与 `R` 重开一致）。
+- Paused / GameOver / Victory 界面的 CHANGE FATE（`M`）会回到启动菜单重新选难度；暂停时返回会把当前分数计入该难度最佳成绩（与 `R` 重开一致）。
 - Esc 的 `WM_KEYUP` 被游戏消费，因此不会触发基类示例程序的“按 Esc 退出”行为。
 - `Space`、`R`、`T`、`P`、`E` 使用 `GetAsyncKeyState` 做边沿检测，而不是依赖 `WM_KEYDOWN`，所以在中文输入法处于活动状态时也能稳定工作。
 - 游戏窗口没有文本输入功能，窗口初始化时会解除 IME 关联。
 - 每局开始时生成一个随机种子（HUD 的 `SEED`）。`T` 用同一种子重开，仪式柱落位与敌方随机序列完全复现；`R` / `Space` 换新种子。
 - 模拟采用固定 1/120 秒步长 + 渲染位置插值，同种子结果不受显示器刷新率影响。
+- 战斗 HUD 会显示准星、短暂操作提示，以及最近存活仪式柱的方向和距离；小地图仍显示全部仪式柱与敌人。
+- 默认开启垂直同步，避免显卡在没有帧率上限时持续满负荷运行；可以在暂停菜单或 `F1` 面板关闭。
 - 最佳成绩文件 `bin\best_score.txt` 已升级为 `v2` 格式（首行版本标记）；旧格式记录在首次启动时清零并重写。
+
+### 卡顿时先试什么
+
+1. 按 `Esc` 暂停，在 `SETTINGS` 中确认 **Vertical Sync** 已开启。
+2. 如果仍然掉帧，把 **Quality** 改成 `Low`（关闭 Bloom 和阴影）；`F1` 面板也可查看 GPU 帧耗时。
+3. 游戏自身的主渲染队列 fence 等待现在最多 30 秒；若 GPU 不再完成渲染工作，游戏会报告设备错误而不是无限期挂住。此提示表示需要进一步检查显卡驱动或设备状态，不代表游戏能自动恢复 GPU。
 
 ---
 
@@ -110,11 +118,11 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 
 | 项目 | 数值 |
 |---|---:|
-| 最大生命 | 3 |
+| 基础最大生命 | 3（可由 IRON HEART 提高） |
 | 受击伤害 | 1 |
 | 受击无敌时间 | 1.05 秒 |
 | 开局安全时间 | 2 秒 |
-| 世界活动半径 | 65 米（墓园道具均可达并有碰撞） |
+| 世界活动半径 | 65 米（圆形碰撞覆盖配置的实体道具及存活仪式柱；装饰物不参与） |
 | 玩家移动速度 | 8 米/秒 |
 | 冲刺持续 / 速度 / 冷却 | 0.22 秒 / 24 米每秒 / 1.6 秒 |
 | 冲刺无敌帧 | 0.25 秒 |
@@ -124,7 +132,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 | 格挡冷却 / 完美格挡窗口 | 0.9 秒 / 0.18 秒 |
 | 弹反火球速度倍率 | 1.3 倍（命中敌人造成 1 点伤害） |
 | 魂火槽满值 / 大招半径 / 伤害 / 无敌 | 1.0 / 9 米 / 2 / 0.6 秒 |
-| 魂火槽获取 | 骷髅 +0.16、僵尸 +0.28、完美格挡 +0.34、破柱 +0.5 |
+| 魂火槽获取 | 骷髅 +0.16、僵尸 +0.28、墓卫 +0.34、巫妖 +0.40、完美格挡 +0.34、破柱 +0.5 |
 | 分数 | `floor(存活秒数 × 10)` + 击杀与破柱奖励 |
 | 击杀奖励 | 僵尸 +50，骷髅 +30，墓卫 +80，巫妖 +100，仪式柱 +500，破柱清场 +1000，Boss +2000 |
 | 最佳成绩 | `bin/best_score.txt`，三档各记录最佳分数与最佳通关时间 |
@@ -141,7 +149,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 
 - “档位时间”直接缩放难度分档的到达时间：RELAXED 下第 2 档在 27 秒、第 4 档在 101 秒才出现；NIGHTMARE 下 16 秒进入第 2 档、60 秒进入第 4 档。
 - 白天削弱、冲刺、伤害与计分规则不受难度影响；三档共用同一张分档表，只在分档结果上做上述倍率。
-- 最佳成绩按档位分别保存；`best_score.txt` 现为 6 个整数 `分数0 时间0 分数1 时间1 分数2 时间2`（时间=最佳通关秒数×10 取整，0=未通关）。旧版 3 值文件按分数迁移、时间置 0；更旧的单值文件作为 STANDARD 记录读入。
+- 最佳成绩按档位分别保存；`best_score.txt` 现为 6 个整数 `分数0 时间0 分数1 时间1 分数2 时间2`（时间=最佳通关秒数×10 取整，0=未通关）。代码只接受带 `v2` 头的文件，其他旧格式会在首次启动时清零并重写。
 
 难度按本局 Playing 时间提升，暂停时间不计入（下表为 STANDARD 基准值）：
 
@@ -172,7 +180,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 - 僵尸拥有 2 点生命，可被挥剑或魂火弹击杀；死亡后原槽位播放下沉动画，4 秒（STANDARD）后可从土里重新爬出。
 - 僵尸之间会互相推挤，但不会把玩家推开；玩家可以穿过僵尸的身体，只有接触攻击会造成伤害。
 
-生命、无敌、移动速度、火球半径/寿命、冲刺、近战、魂火弹与仪式柱常量在 `Demos/C8_LitShapes/SurvivalGame.h` 中，难度阶段数值在 `SurvivalGame::DifficultyAt()`；编队半径、攻击距离带（8–15 米）、方位夹角约束（60–150°）、瞄准散布（±3°）等细节数值内联在 `SurvivalGame.cpp` 的 `UpdateEnemies()` / `UpdateAttacks()` / `TryStartAttack()` / `IsAttackAngleValid()` 中，僵尸追踪与接触判定在 `UpdateZombies()`，近战与魂火弹判定在 `TryMelee()` / `UpdateBolts()`，仪式柱在 `UpdatePylons()`。
+生命、无敌、移动速度、火球半径/寿命、冲刺、近战、魂火弹与仪式柱常量在 `Demos/C8_LitShapes/SurvivalGame.h` 中，难度阶段数值在 `SurvivalGame::DifficultyAt()`；编队半径、攻击距离带（8–15 米）、方位夹角约束（60–150°）、瞄准散布（±3°）、出生点间距与僵尸摆动等行为参数集中在 `SurvivalGame::Tuning`（`SurvivalGame.h`，F1 可实时调），其余硬编码规则分布在 `SurvivalGame.cpp` 的 `UpdateEnemies()` / `UpdateAttacks()` / `TryStartAttack()` / `IsAttackAngleValid()` 中，僵尸追踪与接触判定在 `UpdateZombies()`，近战与魂火弹判定在 `TryMelee()` / `UpdateBolts()`，仪式柱在 `UpdatePylons()`。
 
 ---
 
@@ -210,7 +218,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 - 撞到墓碑/陵墓/石柱等碰撞体会提前结束冲锋并进入更长硬直（1.7 秒 + 额外冷却），可主动利用地形。
 - 可被近战、魂火弹、弹反火球与魂火新星伤害；击杀 +80 分。
 
-**巫妖**（`Models/lich/`，2.27 米悬浮施法者）在 STANDARD 45 秒后出现 1 只，105 秒后 2 只。
+**巫妖**（`Models/lich/`，2.66 米悬浮施法者）在 STANDARD 45 秒后出现 1 只，105 秒后 2 只。
 
 - 行为：保持 13–20 米的距离，被逼近时后撤，并在中距离缓慢横移。
 - 每 4.5 秒在玩家当前位置（带 0.35 秒提前量）投放诅咒法阵：1.4 秒预警后生效 4 秒，半径 3.2 米；圈内玩家移速 ×0.55 且无法冲刺，不造成伤害。
@@ -286,7 +294,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 ├─ Demos/
 │  └─ C8_LitShapes/
 │     ├─ LitShapesApp.h         游戏类声明（成员、池、调参结构体）
-│     ├─ LitShapesApp.cpp       入口：WinMain、Initialize、每帧 Update/Draw、--selftest
+│     ├─ LitShapesApp.cpp       入口：WinMain、Initialize、每帧 Update/Draw
 │     ├─ AppInternal.h          拆分后的内部共享助手（噪声/发光分组识别/UI 缩放/名称表）
 │     ├─ Pipeline.cpp           根签名、PSO、Shader/输入布局、FrameResource、描述符堆
 │     ├─ PostProcess.cpp        HDR 离屏目标、Bloom、合成、阴影贴图、画质档、GPU 计时
@@ -297,6 +305,8 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 │     ├─ Hud.cpp                ImGui 菜单、HUD、小地图、商店、Boss 血条、F1 面板
 │     ├─ GameFlow.cpp           开局/重开/暂停/热键/事件分派/设置与成绩读写
 │     ├─ SurvivalGame.h/.cpp    纯 CPU 游戏模拟，不依赖 D3D12（战斗、碰撞、仪式柱、商店、Boss、昼夜与白天削弱）
+│     ├─ SurvivalGameTests.cpp  无头回归测试（不创建窗口或 D3D12 设备）
+│     ├─ SurvivalGameTests.h    自测入口声明
 │     ├─ ProceduralAudio.h/.cpp XAudio2 程序化音效
 │     ├─ FrameResource.h/.cpp   每帧命令分配器、上传缓冲和 fence
 │     ├─ LitShapes.sln
@@ -311,15 +321,19 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 │  ├─ lich/                     巫妖（Blender 生成，5 个色组 + manifest.txt）
 │  ├─ boss/                     Boss（Blender 生成，5 个色组；已接入终局战）
 │  ├─ props/                    墓园道具（每类一个目录：headstone_a、tree、crypt…）
-│  └─ src/                      外部与 Blender 原始文件（.glb 存档）
+│  ├─ car.txt / *.m3d           书例旧资产（当前构建未复制、运行时未引用）
+│  └─ src/                      外部与 Blender 原始文件（.glb 存档，含旧骑士参考）
 ├─ Shaders/                     C++/HLSL 共享结构、光照和游戏效果
 ├─ tools/
 │  ├─ blender_assets.py         Blender 程序化建模 + 预览渲染脚本
-│  └─ glb_to_model.py           GLB → 项目文本模型的转换脚本
+│  ├─ glb_to_model.py           GLB → 项目文本模型的转换脚本
+│  └─ run_selftest.bat          3 档 × 3 种子无头回归矩阵
+├─ docs/archive/                历史审查、计划与设计记录（非当前规范）
 ├─ bin/                         运行时目录：exe、Shader、模型、Agility SDK DLL
 ├─ build_C8.bat
 ├─ fix_toolset.ps1
-└─ AGENTS.md                     AI 与开发者共同遵循的项目规范
+├─ AGENTS.md                     AI 与开发者共同遵循的项目规范
+└─ README.md                    玩家与开发者说明（本文件）
 ```
 
 ### 运行时目录
@@ -331,6 +345,7 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 - `Models/player/*.txt`（骑士模型分组与 `manifest.txt`）→ `bin\Models\player\`
 - `Models/player_skinned/*.txt`（蒙皮骑士 + `player_rig.txt`）→ `bin\Models\player_skinned\`
 - `Models/zombie/*.txt` → `bin\Models\zombie\`
+- `Models/warden/*.txt`、`Models/lich/*.txt`、`Models/boss/*.txt` → `bin\Models\{warden,lich,boss}\`
 - `Models/props/**`（每种道具一个子目录）→ `bin\Models\props\`
 - `dxcompiler.dll`、`dxil.dll` → `bin\`
 - `D3D12Core.dll`、`d3d12SDKLayers.dll` → `bin\D3D12\`
@@ -384,27 +399,27 @@ MeleeSwung / MeleeHit / BoltFired / BoltBurst / ZombieKilled / EnemyKilled /
 PylonDamaged / PylonDestroyed / GuardTriggered / VictoryReached
 ```
 
-`FireballBurst` / `BoltBurst` / `MeleeHit` / 击杀与仪式柱事件携带世界坐标，供渲染层生成火花、震屏、小地图红闪与音效。`MaxEvents` 为 48。
+`FireballBurst` / `BoltBurst` / `MeleeHit` / 击杀与仪式柱事件携带世界坐标，供渲染层生成火花、震屏、小地图红闪与音效。`MaxEvents` 为 128。
 
 ### 每帧顺序
 
 `LitShapesApp::Update()` 的主流程：
 
-1. 轮询 Space/R/P 热键与 Shift 冲刺（`GetAsyncKeyState` 边沿检测）
-2. 读取 WASD，Play 状态下更新 `SurvivalGame`
+1. 轮询菜单/暂停热键（`PollHotkeys()`）与移动、冲刺、挥剑、魂火弹、格挡、大招输入（`GetAsyncKeyState` 边沿检测）
+2. 读取 WASD，Playing 状态下推进 `SurvivalGame::Advance()` 并处理游戏事件
 3. 处理游戏事件（音效、受击闪光、震屏、爆点粒子、破柱计数、小地图红闪、最佳成绩）
-4. 同步玩家、骷髅实例、僵尸、火球、魂火弹、仪式柱、挥剑弧光、拖尾、蓄力球和预警光圈
+4. 同步玩家、骷髅实例、僵尸、墓卫、巫妖、Boss、火球、魂火弹、仪式柱、法阵、碎片、挥剑弧光/护盾/新星、拖尾、蓄力球和预警光圈
 5. 更新跟随相机（含震屏与冲刺 FOV 冲击）
-6. 轮换 `FrameResource` 并等待对应 fence
+6. 轮换 `FrameResource` 并等待对应 fence，读取 GPU 时间戳
 7. 上传 per-object CB、实例数据、材质和 `PerPassCB`
 
 `Draw()` 的绘制顺序：
 
 ```text
-天空 → Opaque → 骷髅实例 → FxOpaque → FxAdditive → ImGui
+阴影 depth-only pass → 天空 → Opaque → Skinned → 骷髅实例 → FxOpaque → FxAdditive → HDR/Bloom 后处理 → ImGui
 ```
 
-天空单独占一个 `RenderLayer::Sky` 层并最先绘制，因此半透明骷髅可以正确叠加在天空之上。
+天空单独占一个 `RenderLayer::Sky` 层并位于阴影 pass 之后先绘制，因此半透明骷髅可以正确叠加在天空之上；蒙皮玩家只在启用 GPU 蒙皮时绘制，后处理把 HDR 离屏场景 + Bloom 合成到交换链，ImGui 最后直接绘制到后缓冲。
 
 ### 渲染资源池
 
@@ -413,11 +428,14 @@ PylonDamaged / PylonDestroyed / GuardTriggered / VictoryReached
 - 玩家骑士的 7 个颜色分组（优先加载 `Models/player_skinned/manifest.txt`，失败时回退到 `Models/player/manifest.txt`）
 - 跟随玩家的幽火核心与光晕
 - 3 个僵尸演员（每个含模型色组部件 + 2 个 FX 眼睛；模型缺失时回退为盒/球简模）
+- 3 个墓卫演员与 2 个巫妖演员（模型色组部件 + 2 个 FX 眼睛；模型缺失时回退为盒/球拼装体）
+- 1 个 Boss 演员（模型色组/核心 + 2 个独立发光眼球；模型缺失时回退为盒/球拼装体）
 - 6 个敌人蓄力球
 - 6 个地面预警光圈
 - 12 个火球核心与 12 个光晕
 - 4 个魂火弹核心与 4 个光晕
 - 1 个挥剑弧光 quad（`FX_SLASH`，与 0.4 秒挥剑动画同步）
+- 3 个墓卫冲锋预警条、1 个 Boss 冲锋预警条、1 个 Boss 新星环、1 个格挡护盾弧光、1 个魂火新星环、4 个诅咒法阵、24 个魂火碎片核心与光晕
 - 6 个仪式柱演员：每根含模型色组部件（缺失时回退为石座 + 石柱 + 水晶）、青色水晶发光球、警戒/HP 圈和摧毁后的焦痕
 - 96 个加法混合拖尾（火球橙 / 冲刺与魂火弹青色魂火共用池）
 - 天空穹顶、仪式场地、16 根 Blender 仪式石柱、墓园道具（圆顶/哥特墓碑、凯尔特十字、枯树、陵墓、铁栅栏、方尖碑、石灯笼、坟丘、远山）和装饰骷髅
@@ -435,7 +453,7 @@ Blender 道具通过 `AddModelInstance(type, world)` 落位：同一落点的每
 
 ### 根签名与共享结构
 
-根签名保持 4 个根参数：
+根签名保持 5 个根参数：
 
 | 参数 | 绑定 |
 |---|---|
@@ -443,8 +461,9 @@ Blender 道具通过 `AddModelInstance(type, world)` 落位：同一落点的每
 | `GFX_ROOT_ARG_PASS_CBV` | CBV `b1`，`PerPassCB` |
 | `GFX_ROOT_ARG_MATERIAL_SRV` | SRV `t0`，`MaterialData` 结构化缓冲 |
 | `GFX_ROOT_ARG_INSTANCEDATA_SRV` | SRV `t1`，`InstanceData` 结构化缓冲 |
+| `GFX_ROOT_ARG_BONES_CBV` | CBV `b2`，`SkinnedCB`（蒙皮玩家骨骼调色板） |
 
-映射枚举位于 `Demos/C8_LitShapes/FrameResource.h`，必须和 `LitShapesApp::BuildRootSignature()` 的参数顺序保持一致。
+映射枚举位于 `Demos/C8_LitShapes/FrameResource.h`，必须和 `LitShapesApp::BuildRootSignature()` 的参数顺序保持一致。根签名同时启用 `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` 与 `SAMPLER_HEAP_DIRECTLY_INDEXED`，Shader 通过 `ResourceDescriptorHeap` / `SamplerDescriptorHeap` 直接索引描述符。
 
 `Shaders/SharedTypes.h` 同时被 C++ 与 HLSL 包含。修改任何结构字段顺序或对齐方式都可能同时破坏 CPU 与 GPU 两端，尤其是：
 
@@ -474,9 +493,11 @@ HLSL 不在构建期编译，而是在启动时用 DXC 从 `bin\Shaders\` 读取
   - `SharedTypes.h`
   - `Common.hlsl`
   - `LightingUtil.hlsl`
-  - `BasicColor.hlsl`
+  - `BasicColor.hlsl`（仍复制，但当前活跃管线未引用）
   - `BasicLit.hlsl`
   - `GameFX.hlsl`
+  - `ShadowDepth.hlsl`
+  - `PostProcess.hlsl`
 
 新增 Shader 后，必须同时更新 `LitShapes.vcxproj` 的复制项，或坚持使用 `build_C8.bat`。否则运行时会弹出 “... not found.”。
 
@@ -562,21 +583,20 @@ Debug 构建会为运行时编译的 Shader 写入 `bin\HLSL PDB\`。
 
 ### 添加纹理或模型
 
-当前游戏没有使用任何纹理。现有 `TextureLib`/`MaterialLib` 依赖仓库中不存在的 `Textures/...` 资产，且 `Texture::BindlessIndex` 尚未接线，不能直接调用。
+当前游戏没有纹理资产，也没有材质贴图加载路径。`SamplerHeap` 已在 `D3DApp::InitDirect3D()` 初始化并在 `Draw()` 中绑定，`CbvSrvUavHeap` 提供 bindless SRV 槽位，但尚未接入纹理文件加载与材质贴图采样。
 
 如果要正式引入纹理，需要至少完成：
 
 1. 添加纹理文件并复制到 `bin\`
-2. 初始化 `SamplerHeap` 并在 `Draw()` 中绑定采样器堆
-3. 给纹理分配 `CbvSrvUavHeap` bindless index
-4. 写入 `MaterialData::DiffuseMapIndex`
-5. 在 Shader 中使用 `ResourceDescriptorHeap[index]`
+2. 将纹理上传到 GPU 资源并为其分配 `CbvSrvUavHeap` 的 bindless SRV index
+3. 写入 `MaterialData::DiffuseMapIndex`
+4. 在 Shader 中使用 `ResourceDescriptorHeap[index]` 与 `SamplerDescriptorHeap[...]` 采样
 
-`.m3d` 模型可以走 `LoadM3d`/`SkinnedData`，但目前 `bin\Models` 只暂存 `skull.txt`、`player/`、`player_skinned/`、`zombie/` 与 `props/`。
+`.m3d` 模型仍可走 `LoadM3d`，但它当前未被游戏代码调用；运行时 `bin\Models` 暂存 `skull.txt`、`player/`、`player_skinned/`、`zombie/`、`warden/`、`lich/`、`boss/` 与 `props/`。
 
 ### 用 Blender 制作 / 替换模型
 
-`tools/blender_assets.py` 用 Blender 无头模式程序化生成全部道具、骑士与僵尸：
+`tools/blender_assets.py` 用 Blender 无头模式程序化生成全部墓园道具、玩家骑士和本项目生成的敌人模型（僵尸、墓卫、巫妖、Boss）：
 
 ```bat
 blender.exe --background --factory-startup --python tools/blender_assets.py -- ^
@@ -633,12 +653,14 @@ python tools/glb_to_model.py Models/src/blender/knight.glb Models/player_skinned
 - 音频是否启用
 - 每个骷髅敌人的阶段、距玩家距离和攻击冷却
 - 每个僵尸的阶段、距玩家距离与攻击冷却
-- 渲染面板：Quality 档位（Low / Medium / High）、阴影贴图分辨率、GPU 帧耗时（`Show GPU Timing`）、Bloom 开关 / 强度 / 阈值、太阳与月亮阴影开关、阴影贴图可视化、曝光、程序化材质开关
+- 每个墓卫的阶段、距离与 HP；每个巫妖的阶段、距离、HP 与法阵冷却
+- 玩家蒙皮模式（`SKIN`）与当前动画片段/移动速度（`ANIM`）
+- 渲染面板：Quality 档位（Low / Medium / High）、阴影贴图分辨率、GPU 帧耗时（`Show GPU Timing`）、垂直同步、Bloom 开关 / 强度 / 阈值、太阳与月亮阴影开关、阴影贴图可视化、曝光、程序化材质开关
 - Gameplay Tuning（可折叠）：编队半径、后撤半径、攻击距离带、瞄准散布、方位夹角、出生点间距、僵尸摆动、墓卫交战距离；`Reset Tuning` 恢复默认
 
 ### 画质档位
 
-`F1` 面板或暂停菜单里的 `QUALITY` 提供三档，写入 `bin/settings.txt`：
+`F1` 面板或暂停菜单里的 `QUALITY` 提供三档，写入 `bin/settings.txt`。垂直同步默认开启，减少无上限渲染造成的 GPU 占用；暂停菜单和 `F1` 都可切换：
 
 | 档位 | Bloom | 阴影 | 阴影贴图 |
 |---|---|---|---|
@@ -651,15 +673,6 @@ python tools/glb_to_model.py Models/src/blender/knight.glb Models/player_skinned
 ### GPU 耗时（M0-1）
 
 `PostProcess.cpp` 里用 D3D12 timestamp query 对每帧命令列表做括弧采样（每个 FrameResource 一对时间戳，解析到 readback 缓冲，槽位复用时读取并做指数平滑），结果直接显示在 `F1` 渲染面板的 `GPU frame` 一行。这不是 CPU 帧时间，也不依赖 PIX/Nsight，可长期开着做验证。
-
-参考基线（2026-12-10，1280×760 窗口，本机 RTX 级显卡，Standard 难度开局）：
-
-| 档位 | GPU 帧耗时 |
-|---|---|
-| Medium（2048 阴影） | ≈ 0.54 ms |
-| High（4096 阴影） | ≈ 0.59 ms |
-
-窗口尺寸受本机分辨率限制，1080p 与 60 fps（D6）仍需在目标机上用同一行读数复核。
 
 无头自测（不创建窗口与 D3D12 设备）：
 
@@ -676,8 +689,8 @@ LitShapes_debug64.exe --selftest --seed=20261209 --seconds=180 --preset=1
 | `BLOCKTEST` | 正面火球必被弹反且无伤；侧面火球必命中 |
 | `INPUTTEST` | 高刷新率下没有固定步的帧里产生的攻击边沿必须保留到下一个固定步 |
 | `M5TEST` | 定向放置的墓卫必须预警 + 冲锋并命中；巫妖必须放下法阵并发射鬼火 |
-| `M6M7TEST` | 破柱进入商店且模拟冻结、`ContinueShopping` 恢复；Boss 三阶段与击杀进 Victory |
-| `THRESHOLDS` | 分数 / 存活时间 / 破柱数 / Boss 击杀数落在按档位写死的上下界内（数值见 `RunSelfTest()` 的 `bounds` 表） |
+| `M6M7TEST` | 破柱进入商店且模拟冻结、`ContinueShopping` 恢复（`shop`）；Boss 三阶段与击杀进 Victory（`boss`）；Boss 渲染插值快照（`interp`）；BossIntro 清空玩家弹体（`clear`） |
+| `THRESHOLDS` | 分数 / 存活时间 / 破柱数 / Boss 击杀数落在按档位写死的上下界内（数值见 `SurvivalGameTests.cpp` 的 `RunSelfTest()` `bounds` 表） |
 
 `THRESHOLDS` 的上下界是 2026-12-10 在 seed 20261209 / 424242 / 777 上实测后回填的：Relaxed 分数 4000–12000、≥40 s、破柱≥3、Boss≥1；Standard 3500–12000、≥30 s、破柱≥3；Nightmare 1000–14000、≥10 s、破柱≥1。若设计改动导致越界，应调整数值或显式放宽阈值，而不是删掉断言。
 
@@ -699,6 +712,8 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 | 找不到 `d3d12SDKLayers.dll` / `D3D12Core.dll` | 运行 `build_C8.bat` 复制 Agility SDK DLL，或手动放入 `bin\D3D12\`。 |
 | MSBuild 报工具集不存在 | 工具集与 VS 版本不匹配。运行 `fix_toolset.ps1 -Toolset v143`，或安装对应工具集。 |
 | 提示没有 D3D_FEATURE_LEVEL_12_2 GPU | 项目不启用 WARP 回退。换支持 12.2 的显卡或驱动。 |
+| 游戏明显掉帧或 GPU 占用很高 | 默认垂直同步已开启；在暂停菜单把 `Quality` 设为 `Low`，并在 `F1` 面板检查 GPU 帧耗时。 |
+| 出现主渲染队列 GPU fence 超时 / 设备错误 | 游戏不再无限等待主渲染队列。保留错误提示；更新显卡驱动、降低画质后重试，若仍复现需提供错误文本与显卡型号。 |
 | 按键无响应 | 先确认窗口有焦点。游戏失焦会自动暂停，回到窗口后按 `Esc`/`P`/`Space` 恢复。 |
 | 没有声音 | 音频设备不可用或 XAudio2 初始化失败时会静音；`F1` 面板的 `AUDIO` 显示 `off`。 |
 | 鼠标突然出现/消失 | Playing 会捕获并隐藏鼠标；暂停或结算会释放。切出窗口会触发暂停。 |
@@ -709,19 +724,19 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 
 ## 已知限制
 
-- 墓园开放为 65 米半径；墓碑、陵墓、树木、栅栏、石柱与存活仪式柱都有圆形碰撞体。敌人使用「推出式滑移 + 前方探测绕行」而非全局寻路，极端夹角下仍可能短暂贴边。
+- 墓园开放为 65 米半径；墓碑、陵墓、树木、十字架、铁栅栏、方尖碑、石灯笼、竞技场石柱与存活仪式柱使用圆形碰撞体，坟丘、远山和装饰骷髅是装饰物，没有碰撞体。`SceneBuilder.cpp::BuildGraveyard()` 的墓碑采样半径为 24–68 米，超出玩家 65 米世界边界；固定种子布局是否产生不可达的碰撞体尚待验证。敌人使用「推出式滑移 + 前方探测绕行」而非全局寻路，极端夹角下仍可能短暂贴边。
 - 镜头不与墓园道具做碰撞，靠近大型墓碑/陵墓时可能短暂穿入模型。
 - 玩家没有跳跃；近战挥剑、魂火弹、格挡弹反与魂火新星是全部战斗手段。
 - 仪式柱守卫波次按固定槽位生成；槽位已满时会跳过对应兵种，不会为守卫额外扩容。
-- 玩家骑士已使用骨骼蒙皮动画（Idle / Walk / Run / Attack / Cast / Hit）；僵尸、墓卫、巫妖与全部道具仍为静态网格，动画感来自程序化起伏、爬出/下沉、冲锋前倾等。
+- 玩家骑士已使用骨骼蒙皮动画（Idle / Walk / Run / Attack / Cast / Hit）；僵尸、墓卫、巫妖、Boss 与全部道具仍为静态网格，动画感来自程序化起伏、爬出/下沉、冲锋前倾等。
 - 结算后模拟（火球、敌人）随游戏逻辑冻结，但已有粒子会继续消散；这是 P9 的当前处理方式。
-- 渲染使用 HDR 离屏目标 + 5 级 Bloom + ACES 近似色调映射，并有单张 2048 方向光阴影贴图（PCF，跟随玩家）；没有 SSAO、体积雾或级联阴影。
+- 渲染使用 HDR 离屏目标 + 5 级 Bloom + ACES 近似色调映射，并有单张方向光阴影贴图（PCF，跟随玩家；Medium 2048 / High 4096，Low 不渲染）；没有 SSAO、体积雾或级联阴影。
 - 没有纹理资产；模型颜色来自 GLB 的材质基色分组，石材/木材/金属/骨/布料由 `BasicLit.hlsl` 的程序化 fbm 噪声补充细节（F1 可关闭）。
 - 没有 Gamepad 支持。
 - 最佳分数与最佳通关时间只保存在本地运行目录，没有网络排行榜。
 - `build_C8.bat` 只构建 Debug；Release 需要在 Visual Studio 或 MSBuild 中手动构建。
 - 仓库没有 CI 或 Lint。验证以 Debug 构建、D3D12 调试层、实际试玩和 `--selftest` 无头回归为主；`tools/run_selftest.bat` 会跑 3 档 × 3 种子的完整矩阵（确定性 / 弹反 / 精英 / 商店 + Boss 断言）。
-- 设置保存在 `bin/settings.txt`（鼠标灵敏度、Y 轴反转、Bloom/阴影/材质开关与强度、画质档位与阴影贴图尺寸）。
+- 设置保存在 `bin/settings.txt`（鼠标灵敏度、Y 轴反转、Bloom/阴影/材质开关与强度、垂直同步、画质档位与阴影贴图尺寸）。
 
 ---
 
@@ -744,13 +759,13 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 |---|---|---:|---:|---|---|
 | 墓卫 `warden` | `Models/warden/` | 5 | 1234 | 2.26 × 3.66 × 1.19 | `warden_03`（橙色符文） |
 | 巫妖 `lich` | `Models/lich/` | 5 | 1024 | 1.34 × 2.66 × 1.29 | `lich_03`（绿色眼窝/法球/符文环） |
-| Boss `boss` | `Models/boss/` | 5 | 2484 | 3.82 × 4.63 × 1.62 | `boss_03`（胸腔核心/眼窝，M7 按阶段变色） |
+| Boss `boss` | `Models/boss/` | 5 | 2460 | 3.82 × 4.63 × 1.62 | `boss_03`（胸腔核心等，M7 按阶段变色；眼睛由 C++ 独立发光球绘制） |
 
-- 色组顺序由 `tools/glb_to_model.py` 按颜色合并后生成，重新导出可能变化；渲染层按「亮度高 + 低粗糙度」识别发光组，不硬编码 `*_XX.txt` 序号。
+- 色组顺序由 `tools/glb_to_model.py` 按颜色合并后生成，重新导出可能变化；渲染层按「高饱和 + 高亮度 + 低粗糙度」识别发光组，不硬编码 `*_XX.txt` 序号。
 - 渲染层材质细节按色组自动归类：金属（粗甲/武器）、布料（袍/战裙）、骨（骸骨面）走 `BasicLit.hlsl` 的程序化材质分支；发光组走 `FX_EYE` 自发光。
-- 无模型文件时，墓卫/巫妖会自动回退为盒/球拼装体，游戏不会因此崩溃。
+- 无模型文件时，墓卫、巫妖和 Boss 会自动回退为盒/球拼装体，游戏不会因此崩溃。
 
-重新生成单个资产（在仓库根目录执行，需 Blender 3.x/4.x）：
+重新生成单个资产（在仓库根目录执行；Blender 脚本的已验证兼容版本范围**待确认**。骨骼骑士示例使用 Blender 5.1 路径，需按本机安装位置调整）：
 
 ```bat
 blender.exe --background --factory-startup --python tools/blender_assets.py -- ^

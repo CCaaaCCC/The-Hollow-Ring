@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <random>
@@ -127,6 +128,68 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::ProgressBar(ratio, ImVec2(460.0f, 14.0f), "");
         ImGui::Text("PHASE %d / 3", boss.Phase);
         ImGui::End();
+    }
+
+    if (state == SurvivalGame::RunState::Playing &&
+        gamePhase == SurvivalGame::GamePhase::Purify)
+    {
+        const SurvivalGame::Player& player = mGame.GetPlayer();
+        int targetIndex = -1;
+        float closestDistanceSq = 1.0e30f;
+        for (int i = 0; i < mGame.GetPylonCount(); ++i)
+        {
+            const SurvivalGame::Pylon& pylon = mGame.GetPylon(i);
+            if (!pylon.InUse || !pylon.Alive)
+                continue;
+
+            const float dx = pylon.X - player.X;
+            const float dz = pylon.Z - player.Z;
+            const float distanceSq = dx * dx + dz * dz;
+            if (distanceSq < closestDistanceSq)
+            {
+                closestDistanceSq = distanceSq;
+                targetIndex = i;
+            }
+        }
+
+        if (targetIndex >= 0)
+        {
+            const SurvivalGame::Pylon& target = mGame.GetPylon(targetIndex);
+            const float dx = target.X - player.X;
+            const float dz = target.Z - player.Z;
+            const float targetYaw = std::atan2(dx, dz);
+            const float relativeYaw = std::atan2(
+                std::sin(targetYaw - mCameraYaw),
+                std::cos(targetYaw - mCameraYaw));
+            const float distance = std::sqrt(closestDistanceSq);
+
+            ImDrawList* drawList = ImGui::GetForegroundDrawList();
+            const ImVec2 panelCenter(uiWidth * 0.5f, 34.0f);
+            const ImVec2 panelMin(panelCenter.x - 124.0f, panelCenter.y - 17.0f);
+            const ImVec2 panelMax(panelCenter.x + 124.0f, panelCenter.y + 17.0f);
+            drawList->AddRectFilled(panelMin, panelMax, IM_COL32(7, 12, 16, 215), 8.0f);
+            drawList->AddRect(panelMin, panelMax, IM_COL32(75, 190, 210, 135), 8.0f,
+                              ImDrawFlags_None, 1.0f);
+
+            const ImVec2 arrowCenter(panelCenter.x - 88.0f, panelCenter.y);
+            const float cosine = std::cos(relativeYaw);
+            const float sine = std::sin(relativeYaw);
+            auto rotateArrowPoint = [&](float x, float y)
+            {
+                return ImVec2(arrowCenter.x + x * cosine - y * sine,
+                              arrowCenter.y + x * sine + y * cosine);
+            };
+            drawList->AddTriangleFilled(rotateArrowPoint(0.0f, -8.0f),
+                                       rotateArrowPoint(-5.5f, 5.0f),
+                                       rotateArrowPoint(5.5f, 5.0f),
+                                       IM_COL32(85, 225, 235, 255));
+
+            char objectiveText[64] = {};
+            std::snprintf(objectiveText, sizeof(objectiveText),
+                          "NEXT PYLON   %d m", (int)std::lround(distance));
+            drawList->AddText(ImVec2(panelCenter.x - 72.0f, panelCenter.y - 7.0f),
+                              IM_COL32(220, 244, 246, 255), objectiveText);
+        }
     }
 
     if (state == SurvivalGame::RunState::Playing ||
@@ -352,6 +415,8 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
             SaveSettings();
         if (ImGui::Checkbox("Shadows##pause", &mShadowsEnabled))
             SaveSettings();
+        if (ImGui::Checkbox("Vertical Sync (recommended)##pause", &mVSyncEnabled))
+            SaveSettings();
         {
             int quality = (int)mQuality;
             if (ImGui::Combo("Quality##pause", &quality,
@@ -427,6 +492,34 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         if (ImGui::Button("QUIT", ImVec2(210.0f, 32.0f)))
             PostQuitMessage(0);
         ImGui::End();
+    }
+
+    if (state == SurvivalGame::RunState::Playing &&
+        gamePhase != SurvivalGame::GamePhase::Choosing)
+    {
+        ImDrawList* drawList = ImGui::GetForegroundDrawList();
+        const ImU32 reticleColor = mGame.GetSoulMeter01() >= 1.0f
+            ? IM_COL32(95, 225, 255, 245)
+            : IM_COL32(235, 245, 245, 220);
+        drawList->AddCircle(screenCenter, 4.5f, IM_COL32(5, 9, 12, 230), 16, 2.8f);
+        drawList->AddCircle(screenCenter, 3.2f, reticleColor, 16, 1.2f);
+        drawList->AddCircleFilled(screenCenter, 1.0f, reticleColor);
+
+        if (mGame.GetSurvivalTime() < 18.0f)
+        {
+            constexpr const char* controlsTip =
+                "WASD MOVE   |   J SWING   |   K SOULFIRE   |   Q PARRY   |   SHIFT DASH";
+            const ImVec2 textSize = ImGui::CalcTextSize(controlsTip);
+            const ImVec2 tipCenter(uiWidth * 0.5f, uiHeight - 28.0f);
+            const ImVec2 tipMin(tipCenter.x - textSize.x * 0.5f - 12.0f,
+                                tipCenter.y - textSize.y * 0.5f - 7.0f);
+            const ImVec2 tipMax(tipCenter.x + textSize.x * 0.5f + 12.0f,
+                                tipCenter.y + textSize.y * 0.5f + 7.0f);
+            drawList->AddRectFilled(tipMin, tipMax, IM_COL32(7, 12, 16, 190), 6.0f);
+            drawList->AddText(ImVec2(tipCenter.x - textSize.x * 0.5f,
+                                     tipCenter.y - textSize.y * 0.5f),
+                              IM_COL32(205, 220, 224, 235), controlsTip);
+        }
     }
 
     if (mShowDebug)
@@ -544,6 +637,8 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         if (ImGui::Checkbox("Bloom", &mBloomEnabled))
             SaveSettings();
         if (ImGui::Checkbox("Sun/Moon Shadows", &mShadowsEnabled))
+            SaveSettings();
+        if (ImGui::Checkbox("Vertical Sync (recommended)", &mVSyncEnabled))
             SaveSettings();
         ImGui::Checkbox("Shadow Map View", &mDebugShadowMap);
         if (ImGui::Checkbox("Procedural Materials", &mProceduralMaterials))

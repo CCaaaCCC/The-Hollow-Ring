@@ -231,6 +231,9 @@
     <ClCompile Include="SurvivalGame.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SurvivalGameTests.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="ProceduralAudio.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -423,6 +426,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SurvivalGame.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SurvivalGameTests.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="ProceduralAudio.h">

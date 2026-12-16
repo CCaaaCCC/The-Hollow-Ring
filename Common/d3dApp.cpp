@@ -47,8 +47,18 @@ D3DApp::~D3DApp()
 {
 	ShutdownImgui();
 
-	if(md3dDevice != nullptr)
-		FlushCommandQueue();
+	if (md3dDevice != nullptr && !mGpuFenceFailure)
+	{
+		// A removed device can make a final fence wait fail while unwinding from
+		// the runtime error. Destructors must release COM objects, not throw.
+		try
+		{
+			FlushCommandQueue();
+		}
+		catch (const DxException&)
+		{
+		}
+	}
 }
 
 HINSTANCE D3DApp::AppInst()const
@@ -103,26 +113,82 @@ int D3DApp::Run()
 
 void D3DApp::FlushCommandQueue()
 {
+	if (mCommandQueue == nullptr || mFence == nullptr)
+		return;
+
 	// Advance the fence value to mark commands up to this fence point.
 	mCurrentFence++;
 
 	// Add an instruction to the command queue to set a new fence point.  Because we 
 	// are on the GPU timeline, the new fence point won't be set until the GPU finishes
 	// processing all the commands prior to this Signal().
-	ThrowIfFailed(mCommandQueue->Signal(mFence.Get(), mCurrentFence));
-
-	// Wait until the GPU has completed commands up to this fence point.
-	if(mFence->GetCompletedValue() < mCurrentFence)
+	const HRESULT signalResult = mCommandQueue->Signal(mFence.Get(), mCurrentFence);
+	if (FAILED(signalResult))
 	{
-		HANDLE eventHandle = CreateEventEx(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
-
-		// Fire event when GPU hits current fence.  
-		ThrowIfFailed(mFence->SetEventOnCompletion(mCurrentFence, eventHandle));
-
-		// Wait until the GPU hits current fence event is fired.
-		WaitForSingleObject(eventHandle, INFINITE);
-		CloseHandle(eventHandle);
+		mGpuFenceFailure = true;
+		ThrowIfFailed(signalResult);
 	}
+	WaitForFenceValue(mCurrentFence);
+}
+
+void D3DApp::WaitForFenceValue(UINT64 fenceValue)
+{
+	if (mFence == nullptr)
+		return;
+
+	const UINT64 completedValue = mFence->GetCompletedValue();
+	const UINT64 deviceRemovedSentinel = ~static_cast<UINT64>(0);
+	if (completedValue == deviceRemovedSentinel)
+	{
+		const HRESULT removalReason = md3dDevice != nullptr
+			? md3dDevice->GetDeviceRemovedReason()
+			: DXGI_ERROR_DEVICE_REMOVED;
+		mGpuFenceFailure = true;
+		ThrowIfFailed(FAILED(removalReason) ? removalReason : DXGI_ERROR_DEVICE_REMOVED);
+	}
+	if (completedValue >= fenceValue)
+		return;
+
+	HANDLE eventHandle = CreateEventEx(nullptr, nullptr, 0, EVENT_ALL_ACCESS);
+	if (eventHandle == nullptr)
+	{
+		const HRESULT createError = HRESULT_FROM_WIN32(GetLastError());
+		mGpuFenceFailure = true;
+		ThrowIfFailed(FAILED(createError) ? createError : E_FAIL);
+	}
+
+	const HRESULT eventResult = mFence->SetEventOnCompletion(fenceValue, eventHandle);
+	if (FAILED(eventResult))
+	{
+		CloseHandle(eventHandle);
+		mGpuFenceFailure = true;
+		ThrowIfFailed(eventResult);
+	}
+
+	// A device loss/hang can otherwise leave the window thread waiting forever.
+	// Thirty seconds is intentionally generous for ordinary resource work.
+	constexpr DWORD GpuFenceTimeoutMs = 30000;
+	const DWORD waitResult = WaitForSingleObject(eventHandle, GpuFenceTimeoutMs);
+	const DWORD waitError = waitResult == WAIT_FAILED ? GetLastError() : ERROR_SUCCESS;
+	CloseHandle(eventHandle);
+
+	if (waitResult == WAIT_OBJECT_0)
+		return;
+
+	if (waitResult == WAIT_TIMEOUT)
+	{
+		const HRESULT removalReason = md3dDevice != nullptr
+			? md3dDevice->GetDeviceRemovedReason()
+			: S_OK;
+		mGpuFenceFailure = true;
+		ThrowIfFailed(FAILED(removalReason) ? removalReason : DXGI_ERROR_DEVICE_HUNG);
+	}
+
+	mGpuFenceFailure = true;
+	const HRESULT waitFailure = waitResult == WAIT_FAILED
+		? HRESULT_FROM_WIN32(waitError)
+		: E_UNEXPECTED;
+	ThrowIfFailed(FAILED(waitFailure) ? waitFailure : E_FAIL);
 }
 
 bool D3DApp::Initialize()

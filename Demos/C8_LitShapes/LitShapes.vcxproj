@@ -222,6 +222,7 @@
     <ClCompile Include="Hud.cpp" />
     <ClCompile Include="GameFlow.cpp" />
     <ClCompile Include="SurvivalGame.cpp" />
+    <ClCompile Include="SurvivalGameTests.cpp" />
     <ClCompile Include="ProceduralAudio.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -292,6 +293,7 @@
     <ClInclude Include="FrameResource.h" />
     <ClInclude Include="AppInternal.h" />
     <ClInclude Include="SurvivalGame.h" />
+    <ClInclude Include="SurvivalGameTests.h" />
     <ClInclude Include="ProceduralAudio.h" />
   </ItemGroup>
   <ItemGroup>

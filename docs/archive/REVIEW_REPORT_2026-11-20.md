@@ -1,5 +1,7 @@
 # The Hollow Ring 代码审查报告
 
+> **历史文档（已归档，2026-12-16；原根目录 `REVIEW_REPORT.md`）**：本文为 2026-11-20 的静态审查记录，其中的问题、行号和 `CODEBUDDY.md` 引用均已被后续实现取代；当前实现与规范请以 [README.md](../../README.md) 和 [AGENTS.md](../../AGENTS.md) 为准。
+
 审查范围：`Demos/C8_LitShapes/`（全部游戏代码）+ `Common/`（实际被引用的框架代码）+ `Shaders/` 共享头与在用 HLSL。`External/` 第三方库跳过。
 审查方式：静态代码分析（未构建试玩）。日期：2026-11-20。
 

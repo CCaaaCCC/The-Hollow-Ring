@@ -70,7 +70,7 @@ cd bin
 LitShapes_debug64.exe --selftest --seed=20261209 --seconds=180 --preset=1
 ```
 
-`preset`：`0` Relaxed、`1` Standard、`2` Nightmare。自测不创建窗口或 D3D12 设备；结果写入 `bin/selftest_result.txt`，退出码 `0` 表示通过。回归包含确定性、格挡/弹反、输入锁存、精英敌人、商店/Boss 阶段与阈值检查。
+`preset`：`0` Relaxed、`1` Standard、`2` Nightmare。自测不创建窗口或 D3D12 设备；结果写入 `bin/selftest_result.txt`，退出码 `0` 表示通过。回归包含确定性、格挡/弹反、输入锁存、精英敌人、商店/Boss 阶段（含 Boss 插值快照与 BossIntro 清空玩家弹体）与阈值检查。
 
 ### Lint 与格式化
 
@@ -83,6 +83,7 @@ LitShapes_debug64.exe --selftest --seed=20261209 --seconds=180 --preset=1
 | `Common/` | D3D12 应用框架、窗口/设备管理、描述符、几何生成、模型解析、计时、上传缓冲等公共基础设施。`d3dApp.h/.cpp` 是应用框架入口。 |
 | `Demos/C8_LitShapes/` | 当前游戏项目。`LitShapes.sln` / `LitShapes.vcxproj` 是构建入口；`LitShapesApp.cpp` 中的 `WinMain` 创建并运行应用，`LitShapesApp.h` 声明主类。 |
 | `Demos/C8_LitShapes/SurvivalGame.h/.cpp` | CPU-only 游戏状态与模拟：固定 1/120 秒步长、战斗、敌人、碰撞、仪式柱、商店、Boss 和无头测试接口。不要在这里引入 D3D12、ImGui 或音频依赖。 |
+| `Demos/C8_LitShapes/SurvivalGameTests.cpp/.h` | CPU-only 无头回归入口与定向用例；不要依赖渲染层或创建 D3D12 设备。 |
 | `Demos/C8_LitShapes/AppInternal.h` | 拆分后的渲染层内部辅助函数和常量。 |
 | `Demos/C8_LitShapes/Pipeline.cpp`、`PostProcess.cpp` | D3D12 根签名、Shader/PSO、帧资源、HDR、Bloom、阴影与 GPU 计时。 |
 | `Demos/C8_LitShapes/SceneBuilder.cpp`、`RenderPools.cpp` | 材质、场景/碰撞体和固定渲染池的构建。 |
@@ -94,23 +95,31 @@ LitShapes_debug64.exe --selftest --seed=20261209 --seconds=180 --preset=1
 | `External/` | DirectXTK12、Dear ImGui 和 DXC 第三方依赖。 |
 | `tools/` | `run_selftest.bat` 无头回归脚本、`blender_assets.py` 模型生成脚本、`glb_to_model.py` 转换器。 |
 | `bin/` | 本地运行目录：可执行文件、Shader/模型副本、DLL、设置和成绩文件；属于忽略的构建/运行产物。 |
-| `.trae/documents/` | 历史设计/需求资料，不是当前开发规范。 |
-| `README.md`、`PROJECT_AUDIT.md`、`NEXT_STEPS_PLAN.md`、`REVIEW_REPORT.md` | 面向玩家/开发者的说明、审查和历史计划；具体开发规范以本文件为准。 |
+| `.trae/documents/` | 历史设计/需求资料（部分结论已被后续实现取代），不是当前开发规范。 |
+| `docs/archive/` | 历史审查与计划：`PROJECT_AUDIT_2026-12-10.md`、`REVIEW_REPORT_2026-11-20.md`、`NEXT_STEPS_PLAN_v6_2026-12-10.md`；仅用于追溯，不作为当前实现依据。 |
+| `README.md` | 面向玩家与开发者的玩法、操作、构建、架构与调参说明；与 `AGENTS.md` 同为当前权威文档。 |
 
 `CODEBUDDY.md` 曾包含与本文件相同用途的开发指导，内容已迁移到 `AGENTS.md` 并删除旧文件。`README.md` 是玩家和项目使用说明，不与本文件重复，不应删除。
+
+### 文档优先级与阅读顺序
+
+1. **代码本身**是最终事实来源；文档与代码冲突时先核对源码，再修正文档。
+2. `README.md`：玩法规则、操作、构建、运行架构、调参和测试说明。
+3. `AGENTS.md`（本文件）：AI/开发规范、禁止规则、验证流程与目录职责。
+4. `docs/archive/` 与 `.trae/documents/`：历史审查、计划和设计记录，只用于追溯决策；其中过时数值、旧流程或“待办”不代表当前状态。
 
 ## 4. 代码风格与规范
 
 - **C++ 标准**：项目 `.vcxproj` 指定 C++17。遵循相邻代码的缩进、括号和命名方式；主游戏代码通常使用 4 空格缩进、PascalCase 类型/成员函数、`m` 前缀私有成员（如 `mAccumulator`），常量使用 PascalCase（如 `FixedDt`、`BossMaxHealth`）。
 - **文件组织**：保持 `LitShapesApp` 的现有分文件职责；新增成员函数放入职责匹配的 `.cpp`，必要时将共用内部 helper 放入 `AppInternal.h`。避免把已拆分的所有功能重新塞回 `LitShapesApp.cpp`。
 - **逻辑分层**：游戏规则写在 `SurvivalGame`，渲染/输入/音频在 `LitShapesApp`。游戏模拟使用固定时间步和种子随机数；保持同种子、同输入可复现。边沿触发输入通过 `Advance()` 锁存，确保无模拟步的渲染帧不会吞掉按键/点击。
-- **D3D12 资源与错误处理**：COM 对象使用 `ComPtr`；HRESULT 使用 `ThrowIfFailed`；遵循现有 fence、命令队列和资源生命周期管理。`gNumFrameResources` 在 `LitShapesApp.cpp` 只定义一次。每帧对象常量从 `GraphicsMemory` 分配，须保证资源存活至 `Draw()` 提交/`Commit()`；不要绕过现有帧资源 fence 生命周期。运行时资源使用相对 `bin/` 的路径。
+- **D3D12 资源与错误处理**：COM 对象使用 `ComPtr`；HRESULT 使用 `ThrowIfFailed`；遵循现有 fence、命令队列和资源生命周期管理。`WaitForFenceValue()` 对 GPU fence 等待设 30 秒上限，设备丢失/挂起时应明确报错，不能恢复为无限等待。`gNumFrameResources` 在 `LitShapesApp.cpp` 只定义一次。每帧对象常量从 `GraphicsMemory` 分配，须保证资源存活至 `Draw()` 提交/`Commit()`；不要绕过现有帧资源 fence 生命周期。运行时资源使用相对 `bin/` 的路径。
 - **应用初始化与 ImGui**：保持 `D3DApp::Initialize()`、上传批次、根签名/描述符堆、ImGui、Shader/场景/帧资源/PSO 的现有初始化顺序，并等待上传批次完成后使用资源。覆盖 `UpdateImgui()` 时先调用 `D3DApp::UpdateImgui(gt)`。直接索引 `ResourceDescriptorHeap` / `SamplerDescriptorHeap` 依赖根签名的两个 `*_HEAP_DIRECTLY_INDEXED` 标志，不可随意移除。
 - **C++/HLSL 布局**：`Shaders/SharedTypes.h` 是共享结构布局来源。改动 cbuffer/结构字段时，必须同步检查 C++ 与 HLSL、根签名参数/寄存器映射和上传对齐；不允许只改其中一端。根签名枚举与创建顺序保持一致。
 - **矩阵约定**：项目按现有的行主序 CPU 数据与 HLSL `mul(vector, matrix)` 约定上传；检查每条新增路径是否恰好转置一次，不要重复转置或遗漏。
 - **Shader**：修改 `Shaders/` 源文件，不直接把 `bin/Shaders/` 副本当作源码。新 Shader 需由 `build_C8.bat` 同步，或添加到 `LitShapes.vcxproj` 的 `CopyFileToFolders` 项。
 - **渲染池**：场景通常在初始化阶段建立固定 `RenderItem` 池，运行时更新可见性和矩阵；遵循现有模式，避免在每帧反复创建 GPU/渲染资源。
-- **文档**：用户可见玩法、按键、依赖和构建操作更新 `README.md`；开发约定、测试流程更新本文件；历史审查/计划按其原有用途维护。
+- **文档**：用户可见玩法、按键、依赖和构建操作更新 `README.md`；开发约定、测试流程、目录职责与文档索引更新本文件；`docs/archive/` 与 `.trae/documents/` 为历史资料，只在其顶部维护状态横幅，不随功能改动重写。
 
 ## 5. 禁止规则（NEVER Rules）
 
@@ -142,7 +151,7 @@ LitShapes_debug64.exe --selftest --seed=20261209 --seconds=180 --preset=1
 
 ### 添加或修改测试
 
-无头测试入口在 `Demos/C8_LitShapes/LitShapesApp.cpp` 的 `RunSelfTest()`；定向用例按职责添加为 `Run...Test()`，将断言加入自测退出条件和结果输出，并同步更新 `tools/run_selftest.bat` 的输出检查及 `README.md` 的测试表。可先运行单个参数组合：
+无头测试的对外入口是 `Demos/C8_LitShapes/SurvivalGameTests.h/.cpp` 的 `RunSurvivalGameSelfTest()`，内部实现为 `RunSelfTest()`；它只依赖 CPU 模拟与 Win32 控制台输出，不创建窗口或 D3D12 设备。定向用例按职责添加为 `Run...Test()`，将断言加入自测退出条件和结果输出，并同步更新 `tools/run_selftest.bat` 的输出检查及 `README.md` 的测试表。可先运行单个参数组合：
 
 ```bat
 cd bin
