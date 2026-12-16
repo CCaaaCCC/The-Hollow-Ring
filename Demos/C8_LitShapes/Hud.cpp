@@ -60,6 +60,32 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Text("SEED       %08X", mCurrentSeed);
         ImGui::Text("VITALITY   %d / %d", mGame.GetHealth(), mGame.GetMaxHealth());
         ImGui::Text("TIME       %.1f", mGame.GetSurvivalTime());
+        {
+            // Compact day/night cycle readout under TIME.
+            const float dayTime = mGame.GetDayTime();
+            if (dayTime < 52.0f)
+            {
+                ImGui::TextColored(ImVec4(0.95f, 0.92f, 0.78f, 1.0f),
+                                   "CYCLE      DAY (%ds -> DUSK)",
+                                   (int)std::ceil(52.0f - dayTime));
+            }
+            else if (dayTime < 60.0f)
+            {
+                ImGui::TextColored(ImVec4(1.0f, 0.62f, 0.18f, 1.0f),
+                                   "CYCLE      DUSK (NIGHT RISING)");
+            }
+            else if (dayTime < 112.0f)
+            {
+                ImGui::TextColored(ImVec4(0.60f, 0.56f, 1.0f, 1.0f),
+                                   "CYCLE      NIGHT (%ds -> DAWN)",
+                                   (int)std::ceil(112.0f - dayTime));
+            }
+            else
+            {
+                ImGui::TextColored(ImVec4(0.72f, 0.95f, 1.0f, 1.0f),
+                                   "CYCLE      DAWN (LIGHT BREAKS)");
+            }
+        }
         ImGui::Text("SCORE      %d", mGame.GetScore());
         ImGui::Text("SHARDS     %d", mGame.GetShards());
         ImGui::Text("BEST       %d", CurrentBestScore());
@@ -131,44 +157,84 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
     }
 
     if (state == SurvivalGame::RunState::Playing &&
-        gamePhase == SurvivalGame::GamePhase::Purify)
+        (gamePhase == SurvivalGame::GamePhase::Purify ||
+         gamePhase == SurvivalGame::GamePhase::BossIntro ||
+         gamePhase == SurvivalGame::GamePhase::BossFight))
     {
         const SurvivalGame::Player& player = mGame.GetPlayer();
-        int targetIndex = -1;
-        float closestDistanceSq = 1.0e30f;
-        for (int i = 0; i < mGame.GetPylonCount(); ++i)
-        {
-            const SurvivalGame::Pylon& pylon = mGame.GetPylon(i);
-            if (!pylon.InUse || !pylon.Alive)
-                continue;
+        const bool bossObjective =
+            gamePhase == SurvivalGame::GamePhase::BossIntro ||
+            gamePhase == SurvivalGame::GamePhase::BossFight;
 
-            const float dx = pylon.X - player.X;
-            const float dz = pylon.Z - player.Z;
-            const float distanceSq = dx * dx + dz * dz;
-            if (distanceSq < closestDistanceSq)
+        float objectiveX = 0.0f;
+        float objectiveZ = 0.0f;
+        float distanceSq = 1.0e30f;
+        bool hasObjective = false;
+
+        if (bossObjective)
+        {
+            // BossIntro: the king rises at the arena centre; BossFight: track
+            // the live boss position.
+            if (gamePhase == SurvivalGame::GamePhase::BossFight &&
+                mGame.IsBossActive())
             {
-                closestDistanceSq = distanceSq;
-                targetIndex = i;
+                const SurvivalGame::Boss& boss = mGame.GetBoss();
+                objectiveX = boss.X;
+                objectiveZ = boss.Z;
             }
+            const float dx = objectiveX - player.X;
+            const float dz = objectiveZ - player.Z;
+            distanceSq = dx * dx + dz * dz;
+            hasObjective = true;
+        }
+        else
+        {
+            float closestDistanceSq = 1.0e30f;
+            for (int i = 0; i < mGame.GetPylonCount(); ++i)
+            {
+                const SurvivalGame::Pylon& pylon = mGame.GetPylon(i);
+                if (!pylon.InUse || !pylon.Alive)
+                    continue;
+
+                const float dx = pylon.X - player.X;
+                const float dz = pylon.Z - player.Z;
+                const float candidateSq = dx * dx + dz * dz;
+                if (candidateSq < closestDistanceSq)
+                {
+                    closestDistanceSq = candidateSq;
+                    objectiveX = pylon.X;
+                    objectiveZ = pylon.Z;
+                    hasObjective = true;
+                }
+            }
+            distanceSq = closestDistanceSq;
         }
 
-        if (targetIndex >= 0)
+        if (hasObjective)
         {
-            const SurvivalGame::Pylon& target = mGame.GetPylon(targetIndex);
-            const float dx = target.X - player.X;
-            const float dz = target.Z - player.Z;
+            const float dx = objectiveX - player.X;
+            const float dz = objectiveZ - player.Z;
             const float targetYaw = std::atan2(dx, dz);
             const float relativeYaw = std::atan2(
                 std::sin(targetYaw - mCameraYaw),
                 std::cos(targetYaw - mCameraYaw));
-            const float distance = std::sqrt(closestDistanceSq);
+            const float distance = std::sqrt(distanceSq);
 
             ImDrawList* drawList = ImGui::GetForegroundDrawList();
             const ImVec2 panelCenter(uiWidth * 0.5f, 34.0f);
             const ImVec2 panelMin(panelCenter.x - 124.0f, panelCenter.y - 17.0f);
             const ImVec2 panelMax(panelCenter.x + 124.0f, panelCenter.y + 17.0f);
+            const ImU32 borderColor = bossObjective
+                ? IM_COL32(205, 80, 235, 150)
+                : IM_COL32(75, 190, 210, 135);
+            const ImU32 arrowColor = bossObjective
+                ? IM_COL32(238, 95, 255, 255)
+                : IM_COL32(85, 225, 235, 255);
+            const ImU32 textColor = bossObjective
+                ? IM_COL32(246, 224, 250, 255)
+                : IM_COL32(220, 244, 246, 255);
             drawList->AddRectFilled(panelMin, panelMax, IM_COL32(7, 12, 16, 215), 8.0f);
-            drawList->AddRect(panelMin, panelMax, IM_COL32(75, 190, 210, 135), 8.0f,
+            drawList->AddRect(panelMin, panelMax, borderColor, 8.0f,
                               ImDrawFlags_None, 1.0f);
 
             const ImVec2 arrowCenter(panelCenter.x - 88.0f, panelCenter.y);
@@ -182,13 +248,21 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
             drawList->AddTriangleFilled(rotateArrowPoint(0.0f, -8.0f),
                                        rotateArrowPoint(-5.5f, 5.0f),
                                        rotateArrowPoint(5.5f, 5.0f),
-                                       IM_COL32(85, 225, 235, 255));
+                                       arrowColor);
 
             char objectiveText[64] = {};
-            std::snprintf(objectiveText, sizeof(objectiveText),
-                          "NEXT PYLON   %d m", (int)std::lround(distance));
+            if (bossObjective)
+            {
+                std::snprintf(objectiveText, sizeof(objectiveText),
+                              "THE HOLLOW KING   %d m", (int)std::lround(distance));
+            }
+            else
+            {
+                std::snprintf(objectiveText, sizeof(objectiveText),
+                              "NEXT PYLON   %d m", (int)std::lround(distance));
+            }
             drawList->AddText(ImVec2(panelCenter.x - 72.0f, panelCenter.y - 7.0f),
-                              IM_COL32(220, 244, 246, 255), objectiveText);
+                              textColor, objectiveText);
         }
     }
 
@@ -236,6 +310,18 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
                 ImVec2(p.x - diamond, p.y)
             };
             drawList->AddConvexPolyFilled(points, 4, color);
+
+            // Alive pylon diamond border encodes its guard archetype:
+            // BoneVolley = white, RisenPack = amber, HexWard = purple.
+            if (pylon.Alive)
+            {
+                ImU32 edge = IM_COL32(240, 248, 250, 240);
+                if (pylon.Archetype == SurvivalGame::PylonArchetype::RisenPack)
+                    edge = IM_COL32(250, 180, 60, 245);
+                else if (pylon.Archetype == SurvivalGame::PylonArchetype::HexWard)
+                    edge = IM_COL32(190, 110, 255, 245);
+                drawList->AddPolyline(points, 4, edge, ImDrawFlags_Closed, 1.5f);
+            }
         }
 
         for (int i = 0; i < mGame.GetActiveEnemyCount(); ++i)
@@ -303,6 +389,11 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Separator();
         ImGui::Text("The broken pylon releases its hoard.");
         ImGui::Text("SHARDS  %d", mGame.GetShards());
+        if (mGame.IsShopCoreBought())
+        {
+            ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.30f, 1.0f),
+                               "CHOSEN FOR THIS PYLON");
+        }
         ImGui::Spacing();
 
         for (int i = 0; i < 3; ++i)
@@ -315,16 +406,22 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
             }
 
             const int level = mGame.GetUpgradeLevel(offer.Kind);
+            const int maxLevel = SurvivalGame::GetUpgradeMaxLevel(offer.Kind);
             const int cost = mGame.GetUpgradeCost(i);
-            ImGui::Text("%d. %s   Lv %d", i + 1,
-                        SurvivalGame::UpgradeName(offer.Kind), level);
+            const bool coreBought = mGame.IsShopCoreBought();
+            const bool chosenHere = coreBought && mGame.GetShopChosenSlot() == i;
+            ImGui::Text("%d. %s   Lv %d / %d", i + 1,
+                        SurvivalGame::UpgradeName(offer.Kind), level, maxLevel);
             ImGui::TextDisabled("   %s", SurvivalGame::UpgradeDescription(offer.Kind));
 
-            const bool affordable = mGame.GetShards() >= cost;
+            const bool affordable = !coreBought && mGame.GetShards() >= cost &&
+                                    level < maxLevel;
             if (!affordable)
                 ImGui::BeginDisabled();
-            const std::string label = "BUY (" + std::to_string(i + 1) + ")   " +
-                std::to_string(cost) + " SHARDS##buy" + std::to_string(i);
+            const std::string label = coreBought
+                ? "CHOSEN FOR THIS PYLON##buy" + std::to_string(i)
+                : "BUY (" + std::to_string(i + 1) + ")   " +
+                  std::to_string(cost) + " SHARDS##buy" + std::to_string(i);
             if (ImGui::Button(label.c_str(), ImVec2(320.0f, 30.0f)))
             {
                 if (mGame.TryBuyUpgrade(i))
@@ -332,11 +429,49 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
             }
             if (!affordable)
                 ImGui::EndDisabled();
+            if (chosenHere)
+            {
+                ImGui::TextColored(ImVec4(0.95f, 0.72f, 0.30f, 1.0f),
+                                   "   TAKEN THIS PYLON");
+            }
             ImGui::Spacing();
         }
 
         ImGui::Separator();
-        ImGui::TextDisabled("Space / Enter continues. Upgrades last until the run ends.");
+        {
+            // Reroll and Mend are extra shard sinks outside the core card slot.
+            const int rerollCost = mGame.GetShopRerollCost();
+            const bool canReroll = mGame.CanRerollShop();
+            if (!canReroll)
+                ImGui::BeginDisabled();
+            const std::string rerollLabel =
+                "REROLL SPOILS  (4)   " + std::to_string(rerollCost) +
+                " SHARDS##reroll";
+            if (ImGui::Button(rerollLabel.c_str(), ImVec2(320.0f, 28.0f)))
+            {
+                if (mGame.TryRerollShop())
+                    mAudio.PlayBlock(0.0f);
+            }
+            if (!canReroll)
+                ImGui::EndDisabled();
+
+            const bool canMend = mGame.CanMendInShop();
+            if (!canMend)
+                ImGui::BeginDisabled();
+            const char* mendLabel = mGame.IsShopMendUsed()
+                ? "MEND VESSEL  (5)   USED##mend"
+                : "MEND VESSEL  (5)   4 SHARDS   +1 VITALITY##mend";
+            if (ImGui::Button(mendLabel, ImVec2(320.0f, 28.0f)))
+            {
+                if (mGame.TryMendInShop())
+                    mAudio.PlayBlock(0.0f);
+            }
+            if (!canMend)
+                ImGui::EndDisabled();
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("1/2/3 buy 1 core card   4 reroll   5 mend   Space continues.");
         if (ImGui::Button("CONTINUE  (SPACE)", ImVec2(320.0f, 38.0f)))
         {
             mGame.ContinueShopping();
@@ -384,8 +519,8 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Text("WASD   MOVE        SHIFT  DASH");
         ImGui::Text("J/LMB  SWING       K/RMB  SOULFIRE");
         ImGui::Text("Q/MMB  GUARD       E      SOUL NOVA");
-        ImGui::Text("MOUSE  LOOK        ESC/P  PAUSE");
-        ImGui::Text("F1     DEBUG");
+        ImGui::Text("1/2/3  BUY  4 REROLL  5 MEND   ESC/P PAUSE");
+        ImGui::Text("MOUSE  LOOK        F1     DEBUG");
         ImGui::End();
     }
     else if (state == SurvivalGame::RunState::Paused)

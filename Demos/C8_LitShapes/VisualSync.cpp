@@ -689,7 +689,13 @@ void LitShapesApp::UpdatePlayerVisuals(float dt)
             XMMatrixScaling(0.22f, 0.22f, 0.22f) *
             XMMatrixTranslation(mGhostLanternPos.x, mGhostLanternPos.y, mGhostLanternPos.z);
         StoreWorld(mGhostLanternHalo, lanternHaloWorld);
-        mGhostLanternHalo->FxParams.x = 0.34f + 0.06f * std::sin(mVisualTime * 4.0f);
+        // Riposte Seal: the soul lantern pulses bright while the next swing
+        // is armed by a perfect parry.
+        const float riposteGlow = mGame.GetRiposteRemaining() > 0.0f
+            ? 0.55f + 0.25f * std::sin(mVisualTime * 16.0f)
+            : 0.0f;
+        mGhostLanternHalo->FxParams.x =
+            0.34f + 0.06f * std::sin(mVisualTime * 4.0f) + riposteGlow;
     }
 
     if (mUseSkinnedPlayer)

@@ -420,10 +420,13 @@ void LitShapesApp::Draw(const GameTimer& gt)
 
     ThrowIfFailed(mCommandList->Close());
 
-    mLinearAllocator->Commit(mCommandQueue.Get());
-
     ID3D12CommandList* cmdsLists[] = { mCommandList.Get() };
     mCommandQueue->ExecuteCommandLists(_countof(cmdsLists), cmdsLists);
+
+    // GraphicsMemory must fence its pages after the frame's commands are
+    // submitted; committing earlier lets a page be recycled while the GPU is
+    // still reading this frame's constants.
+    mLinearAllocator->Commit(mCommandQueue.Get());
 
     DXGI_PRESENT_PARAMETERS presentParams = { 0 };
     // Avoid rendering as fast as the GPU can possibly run by default; this

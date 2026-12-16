@@ -170,9 +170,20 @@ namespace
             hasTarget = true;
             out.Melee = true;
         }
-        else if (hasTarget && pylonDist < SurvivalGame::MeleeRange + SurvivalGame::PylonRadius + 0.2f)
+        else if (hasTarget &&
+                 pylonDist < game.GetMeleeRange() + SurvivalGame::PylonRadius + 0.2f)
         {
             out.Melee = true;
+            // Melee now swings toward the aim direction; while a pylon is the
+            // target make sure the bot aims at it instead of a distant enemy.
+            const SurvivalGame::MeleePhase phase = game.GetMeleePhase();
+            if (game.GetMeleeCooldownRemaining() <= SurvivalGame::MeleeBufferWindow ||
+                phase == SurvivalGame::MeleePhase::Windup ||
+                phase == SurvivalGame::MeleePhase::Active)
+            {
+                out.AimX = targetX - player.X;
+                out.AimZ = targetZ - player.Z;
+            }
         }
 
         float dirX = targetX - player.X;
@@ -407,6 +418,56 @@ void SurvivalGame::SpawnTestLich(float x, float z)
     lich.BoltCooldown = 3.5f;
 }
 
+void SurvivalGame::SpawnTestZombie(float x, float z)
+{
+    const int slot = FirstFreeZombieSlot();
+    if (slot < 0)
+        return;
+
+    ResetZombieForSpawn(slot, x, z);
+    Zombie& zombie = mZombies[(size_t)slot];
+    zombie.SpawnTimer = ZombieSpawnTime;
+    zombie.Phase = ZombiePhase::Chase;
+    zombie.PhaseTimer = 0.0f;
+}
+
+void SurvivalGame::SpawnTestHex(float x, float z, float age)
+{
+    const int slot = FirstFreeHexSlot();
+    if (slot < 0)
+        return;
+
+    HexZone& hex = mHexes[(size_t)slot];
+    hex = {};
+    hex.Active = true;
+    hex.X = x;
+    hex.Z = z;
+    hex.Age = age;
+}
+
+void SurvivalGame::StartTestBossCharge(float dirX, float dirZ)
+{
+    if (!mBoss.Active)
+        return;
+
+    const float len = Length2(dirX, dirZ);
+    if (len > 1e-4f)
+    {
+        mBoss.ChargeDirX = dirX / len;
+        mBoss.ChargeDirZ = dirZ / len;
+    }
+    else
+    {
+        mBoss.ChargeDirX = 0.0f;
+        mBoss.ChargeDirZ = 1.0f;
+    }
+    mBoss.Yaw = std::atan2(mBoss.ChargeDirX, mBoss.ChargeDirZ);
+    mBoss.State = BossState::ChargeWindup;
+    mBoss.StateTimer = 0.0f;
+    mBoss.VelX = 0.0f;
+    mBoss.VelZ = 0.0f;
+}
+
 void SurvivalGame::DamageTestBoss(int amount)
 {
     if (!mBoss.Active)
@@ -416,6 +477,73 @@ void SurvivalGame::DamageTestBoss(int amount)
     mBoss.HitFlash = 0.15f;
     if (mBoss.Health <= 0)
         KillBoss();
+}
+
+void SurvivalGame::DamageTestPylon(int index, int amount)
+{
+    if (index < 0 || index >= MaxPylons)
+        return;
+
+    Pylon& pylon = mPylons[(size_t)index];
+    if (!pylon.InUse || !pylon.Alive)
+        return;
+
+    pylon.Health -= amount;
+    pylon.HitFlash = 0.15f;
+    if (pylon.Health < 0)
+        pylon.Health = 0;
+}
+
+void SurvivalGame::GrantTestUpgrade(UpgradeKind kind)
+{
+    const int index = (int)kind;
+    if (index < 0 || index >= (int)UpgradeKind::Count)
+        return;
+    const int maxLevel = GetUpgradeMaxLevel(kind);
+    if (mUpgradeLevels[index] < maxLevel)
+        ++mUpgradeLevels[index];
+}
+
+void SurvivalGame::AddTestShards(int amount)
+{
+    mShards = std::max(0, mShards + amount);
+}
+
+void SurvivalGame::SetTestHealth(int health)
+{
+    mHealth = std::max(0, std::min(health, mMaxHealth));
+}
+
+void SurvivalGame::SetTestPylonArchetype(int index, PylonArchetype archetype)
+{
+    if (index < 0 || index >= MaxPylons)
+        return;
+    if (!mPylons[(size_t)index].InUse)
+        return;
+    mPylons[(size_t)index].Archetype = archetype;
+}
+
+void SurvivalGame::SpawnTestSkull(float x, float z)
+{
+    const int slot = FirstFreeEnemySlot();
+    if (slot < 0)
+        return;
+
+    ResetEnemyForSpawn(slot, x, z, false);
+}
+
+void SurvivalGame::DamageTestEnemy(int index, int amount)
+{
+    if (index < 0 || index >= MaxEnemies)
+        return;
+    Enemy& enemy = mEnemies[(size_t)index];
+    if (!enemy.Active)
+        return;
+
+    enemy.Health -= amount;
+    enemy.HitFlash = 0.15f;
+    if (enemy.Health <= 0)
+        KillSkull(index, enemy.X, enemy.Z);
 }
 
 
@@ -472,6 +600,24 @@ void SurvivalGame::ResetRun()
     mAttackSilence = 0.0f;
     mMeleeCooldown = 0.0f;
     mBoltCooldown = 0.0f;
+    mMeleePhase = MeleePhase::Idle;
+    mMeleePhaseTimer = 0.0f;
+    mBufferedMelee = false;
+    mMeleeHitSkulls = 0;
+    mMeleeHitZombies = 0;
+    mMeleeHitWardens = 0;
+    mMeleeHitLiches = 0;
+    mMeleeHitPylons = 0;
+    mMeleeHitBoss = false;
+    mMeleeEmittedHit = false;
+    mParryGraceTimer = 0.0f;
+    mRiposteTimer = 0.0f;
+    mMeleeRiposteActive = false;
+    mVeilConduitDashUsed = false;
+    mShopCoreBought = false;
+    mShopRerollCount = 0;
+    mShopMendUsed = false;
+    mShopChosenSlot = -1;
     mPendingDash = false;
     mPendingMelee = false;
     mPendingBolt = false;
@@ -532,10 +678,28 @@ void SurvivalGame::ResetRun()
         pylon.Health = start.PylonHealth;
     }
 
+    AssignPylonArchetypes();
+
     for (int i = 0; i < mActiveEnemyCount; ++i)
         ActivateEnemy(i, false);
 
     mEventCount = 0;
+}
+
+void SurvivalGame::AssignPylonArchetypes()
+{
+    // Cycle through all three archetypes first (so a run always covers them)
+    // and shuffle deterministically with the run's RNG.
+    uint8_t order[MaxPylons] = {};
+    for (int i = 0; i < mActivePylonCount; ++i)
+        order[i] = (uint8_t)(i % 3);
+    for (int i = mActivePylonCount - 1; i > 0; --i)
+    {
+        const int j = (int)RandomRange(0.0f, (float)(i + 1) - 0.001f);
+        std::swap(order[i], order[j]);
+    }
+    for (int i = 0; i < mActivePylonCount; ++i)
+        mPylons[(size_t)i].Archetype = (PylonArchetype)order[i];
 }
 
 void SurvivalGame::StartRun()
@@ -557,6 +721,24 @@ void SurvivalGame::StartRun()
     mAttackSilence = StartGraceTime;
     mMeleeCooldown = 0.0f;
     mBoltCooldown = 0.0f;
+    mMeleePhase = MeleePhase::Idle;
+    mMeleePhaseTimer = 0.0f;
+    mBufferedMelee = false;
+    mMeleeHitSkulls = 0;
+    mMeleeHitZombies = 0;
+    mMeleeHitWardens = 0;
+    mMeleeHitLiches = 0;
+    mMeleeHitPylons = 0;
+    mMeleeHitBoss = false;
+    mMeleeEmittedHit = false;
+    mParryGraceTimer = 0.0f;
+    mRiposteTimer = 0.0f;
+    mMeleeRiposteActive = false;
+    mVeilConduitDashUsed = false;
+    mShopCoreBought = false;
+    mShopRerollCount = 0;
+    mShopMendUsed = false;
+    mShopChosenSlot = -1;
     mPendingDash = false;
     mPendingMelee = false;
     mPendingBolt = false;
@@ -607,6 +789,7 @@ void SurvivalGame::SetPaused(bool paused)
         mPendingMelee = false;
         mPendingBolt = false;
         mPendingUltimate = false;
+        mBufferedMelee = false;
     }
     else if (!paused && mState == RunState::Paused)
     {
@@ -743,6 +926,8 @@ void SurvivalGame::Step(float dt, float inputX, float inputZ, bool dashRequested
     mBoltCooldown = std::max(0.0f, mBoltCooldown - dt);
     mReinforceTimer = std::max(0.0f, mReinforceTimer - dt);
     mEliteReinforceTimer = std::max(0.0f, mEliteReinforceTimer - dt);
+    mParryGraceTimer = std::max(0.0f, mParryGraceTimer - dt);
+    mRiposteTimer = std::max(0.0f, mRiposteTimer - dt);
 
     // Resolve curse circles before movement so the slow and dash lock apply
     // to this step's input.
@@ -759,9 +944,12 @@ void SurvivalGame::Step(float dt, float inputX, float inputZ, bool dashRequested
     if (dashRequested)
         TryDash(inputX, inputZ);
 
-    // Guarding is level-triggered but blocked by cooldown and dashing. A
-    // successful parry cancels it and starts the cooldown.
+    // Guarding is level-triggered but blocked by cooldown, dashing and the
+    // windup/active window of a swing (the guard can return in recovery).
+    const bool swingBlocksGuard = mMeleePhase == MeleePhase::Windup ||
+                                  mMeleePhase == MeleePhase::Active;
     const bool wantBlock = blockHeld &&
+                           !swingBlocksGuard &&
                            mPlayer.BlockCooldown <= 0.0f &&
                            mPlayer.DashTime <= 0.0f;
     if (wantBlock && !mPlayer.Blocking)
@@ -781,10 +969,24 @@ void SurvivalGame::Step(float dt, float inputX, float inputZ, bool dashRequested
     if (ultimateRequested)
         TryUltimate();
 
-    UpdatePlayer(dt, inputX, inputZ);
+    UpdatePlayer(dt, inputX, inputZ, aimX, aimZ);
 
-    if (meleeRequested)
-        TryMelee();
+    // Melee input buffering: presses in the last 0.14 s of cooldown fire the
+    // next swing automatically the moment the cooldown reaches zero.
+    if (mMeleeCooldown <= 0.0f && mBufferedMelee)
+    {
+        mBufferedMelee = false;
+        TryMelee(aimX, aimZ);
+    }
+    else if (meleeRequested)
+    {
+        if (mMeleeCooldown <= 0.0f)
+            TryMelee(aimX, aimZ);
+        else if (mMeleeCooldown <= MeleeBufferWindow)
+            mBufferedMelee = true;
+    }
+    UpdateMelee(dt);
+
     if (boltRequested)
         TryFireBolt(aimX, aimZ);
 
@@ -829,6 +1031,10 @@ bool SurvivalGame::TryDash(float dirX, float dirZ)
     // A dash grants i-frames; the existing invulnerability path consumes any
     // fireball it passes through without dealing damage.
     mInvulnerableTimer = std::max(mInvulnerableTimer, DashDuration + 0.03f);
+    // Veil Conduit rewards at most one devoured fireball per dash.
+    mVeilConduitDashUsed = false;
+    // Dash cancels any windup/active/recover swing immediately.
+    CancelMelee();
 
     PushEvent(EventType::DashStarted);
     return true;
@@ -1482,6 +1688,20 @@ void SurvivalGame::SpawnReinforcements()
     }
 }
 
+bool SurvivalGame::IsInActiveHex(float x, float z) const
+{
+    for (const HexZone& hex : mHexes)
+    {
+        if (!hex.Active || hex.Age < HexWarnTime)
+            continue;
+        const float dx = x - hex.X;
+        const float dz = z - hex.Z;
+        if (dx * dx + dz * dz <= HexRadius * HexRadius)
+            return true;
+    }
+    return false;
+}
+
 void SurvivalGame::UpdateZombies(float dt)
 {
     const Difficulty difficulty = DifficultyAt(mSurvivalTime);
@@ -1551,10 +1771,12 @@ void SurvivalGame::UpdateZombies(float dt)
             }
 
             // Weave sideways while shambling so the approach does not read as a
-            // straight line.
+            // straight line. Cursed ground bogs the risen down (G2).
             const float sway = mTuning.ZombieSwayAmount *
                 std::sin(mSurvivalTime * mTuning.ZombieSwaySpeed + zombie.SwayPhase);
-            const float speed = difficulty.ZombieSpeed * speedScale * mobility;
+            const float hexScale = IsInActiveHex(zombie.X, zombie.Z)
+                ? HexEnemySlowScale : 1.0f;
+            const float speed = difficulty.ZombieSpeed * speedScale * mobility * hexScale;
             desiredX = (dirX - dirZ * sway) * speed;
             desiredZ = (dirZ + dirX * sway) * speed;
         }
@@ -1637,7 +1859,10 @@ void SurvivalGame::UpdateWardens(float dt)
 
         if (warden.Phase == WardenPhase::Charge)
         {
-            warden.PhaseTimer += dt;
+            // Cursed ground eats the charge at double speed (roughly half
+            // range) and leaves the warden recovering 0.4 s longer.
+            const bool inHex = IsInActiveHex(warden.X, warden.Z);
+            warden.PhaseTimer += dt * (inHex ? 2.0f : 1.0f);
 
             const float nextX = warden.X + warden.ChargeDirX * WardenChargeSpeed * dt;
             const float nextZ = warden.Z + warden.ChargeDirZ * WardenChargeSpeed * dt;
@@ -1664,7 +1889,7 @@ void SurvivalGame::UpdateWardens(float dt)
                 }
                 PushEvent(EventType::WardenHit, i, warden.X, warden.Z);
                 warden.Phase = WardenPhase::Recover;
-                warden.PhaseTimer = 0.0f;
+                warden.PhaseTimer = inHex ? -0.4f : 0.0f;
                 warden.AttackCooldown = WardenRecoverTime + 1.2f;
                 continue;
             }
@@ -1674,7 +1899,7 @@ void SurvivalGame::UpdateWardens(float dt)
                 if (hitWall)
                     PushEvent(EventType::WardenHit, i, warden.X, warden.Z);
                 warden.Phase = WardenPhase::Recover;
-                warden.PhaseTimer = 0.0f;
+                warden.PhaseTimer = inHex ? -0.4f : 0.0f;
                 warden.AttackCooldown = hitWall
                     ? WardenWallRecoverTime + 1.0f
                     : WardenRecoverTime + WardenChargeCooldown;
@@ -1698,6 +1923,9 @@ void SurvivalGame::UpdateWardens(float dt)
         }
 
         // Stalk: hold the 5-9 m band and circle until the charge is ready.
+        // Cursed ground slows the stalk walk.
+        const float stalkSpeed = WardenStalkSpeed *
+            (IsInActiveHex(warden.X, warden.Z) ? HexEnemySlowScale : 1.0f);
         float desiredX = 0.0f;
         float desiredZ = 0.0f;
         if (dist > 1e-4f)
@@ -1706,19 +1934,19 @@ void SurvivalGame::UpdateWardens(float dt)
             const float nz = toPlayerZ / dist;
             if (dist > 9.0f)
             {
-                desiredX = nx * WardenStalkSpeed;
-                desiredZ = nz * WardenStalkSpeed;
+                desiredX = nx * stalkSpeed;
+                desiredZ = nz * stalkSpeed;
             }
             else if (dist < 5.0f)
             {
-                desiredX = -nx * WardenStalkSpeed * 0.75f;
-                desiredZ = -nz * WardenStalkSpeed * 0.75f;
+                desiredX = -nx * stalkSpeed * 0.75f;
+                desiredZ = -nz * stalkSpeed * 0.75f;
             }
             else
             {
                 const float side = (i % 2 == 0) ? 1.0f : -1.0f;
-                desiredX = -nz * side * WardenStalkSpeed * 0.55f;
-                desiredZ = nx * side * WardenStalkSpeed * 0.55f;
+                desiredX = -nz * side * stalkSpeed * 0.55f;
+                desiredZ = nx * side * stalkSpeed * 0.55f;
             }
         }
 
@@ -1957,6 +2185,7 @@ void SurvivalGame::BeginBossIntro()
 
     mPhase = GamePhase::BossIntro;
     mBossIntroTimer = BossIntroTime;
+    mBufferedMelee = false;
 
     // Clear the arena: the Hollow King faces the knight alone.
     for (auto& enemy : mEnemies)
@@ -2216,10 +2445,32 @@ void SurvivalGame::UpdateBoss(float dt)
 
         if (hitWall || boss.StateTimer >= BossChargeTime)
         {
-            boss.State = BossState::Recover;
-            boss.StateTimer = 0.0f;
-            boss.AttackTimer = 1.2f;
+            if (hitWall)
+            {
+                // Crashing into props or pylons breaks the charge into a long
+                // vulnerable stagger with a melee damage bonus.
+                boss.State = BossState::WallStagger;
+                boss.StateTimer = 0.0f;
+                boss.AttackTimer = 1.2f;
+                PushEvent(EventType::BossStaggered, -1, boss.X, boss.Z);
+            }
+            else
+            {
+                boss.State = BossState::Recover;
+                boss.StateTimer = 0.0f;
+                boss.AttackTimer = 1.2f;
+            }
         }
+        return;
+    }
+
+    if (boss.State == BossState::WallStagger)
+    {
+        boss.StateTimer += dt;
+        boss.VelX = 0.0f;
+        boss.VelZ = 0.0f;
+        if (boss.StateTimer >= BossWallRecoverTime)
+            boss.State = BossState::Idle;
         return;
     }
 
@@ -2305,39 +2556,99 @@ void SurvivalGame::KillBoss()
     PushEvent(EventType::VictoryReached, -1, boss.X, boss.Z);
 }
 
+int SurvivalGame::GetUpgradeMaxLevel(UpgradeKind kind)
+{
+    switch (kind)
+    {
+    case UpgradeKind::Blade:
+    case UpgradeKind::Reach:
+    case UpgradeKind::Bolt:
+    case UpgradeKind::Dash:
+    case UpgradeKind::Vitality:
+    case UpgradeKind::Soul:
+    case UpgradeKind::Guard:
+        return UpgradeMaxStatLevel;
+    case UpgradeKind::Riposte:
+    case UpgradeKind::VolatileReturn:
+    case UpgradeKind::VeilConduit:
+        return UpgradeMaxSignetLevel;
+    default:
+        return 0;
+    }
+}
+
+int SurvivalGame::CountUpgradeableKinds() const
+{
+    int count = 0;
+    for (int k = 0; k < (int)UpgradeKind::Count; ++k)
+    {
+        const UpgradeKind kind = (UpgradeKind)k;
+        if (mUpgradeLevels[k] < GetUpgradeMaxLevel(kind))
+            ++count;
+    }
+    return count;
+}
+
+void SurvivalGame::DealUpgradeOffers(const UpgradeKind* avoidKinds, int avoidCount)
+{
+    std::vector<int> pool;
+    std::vector<int> preferred;
+    for (int k = 0; k < (int)UpgradeKind::Count; ++k)
+    {
+        const UpgradeKind kind = (UpgradeKind)k;
+        if (mUpgradeLevels[k] >= GetUpgradeMaxLevel(kind))
+            continue;
+        pool.push_back(k);
+        bool avoid = false;
+        for (int a = 0; a < avoidCount; ++a)
+        {
+            if ((int)avoidKinds[a] == k)
+            {
+                avoid = true;
+                break;
+            }
+        }
+        if (!avoid)
+            preferred.push_back(k);
+    }
+
+    // Prefer cards not shown before the reroll; if too few remain, fall back
+    // to the full pool. Maxed kinds are never offered.
+    std::vector<int> source = preferred.size() >= 3 ? preferred : pool;
+    int chosen = 0;
+    while (chosen < 3 && !source.empty())
+    {
+        const int pick = (int)RandomRange(
+            0.0f, (float)source.size() - 0.001f);
+        const int kind = source[(size_t)pick];
+        source.erase(source.begin() + pick);
+
+        UpgradeOffer& offer = mUpgradeOffers[(size_t)chosen];
+        offer.Valid = true;
+        offer.Kind = (UpgradeKind)kind;
+        const bool signet = kind >= (int)UpgradeKind::Riposte;
+        offer.Cost = signet
+            ? SignetCost
+            : UpgradeBaseCost + UpgradeCostStep * mUpgradeLevels[(size_t)kind];
+        ++chosen;
+    }
+}
+
 void SurvivalGame::OpenShop()
 {
     if (mPhase != GamePhase::Purify)
         return;
 
     mPhase = GamePhase::Choosing;
+    mBufferedMelee = false;
+    mShopCoreBought = false;
+    mShopRerollCount = 0;
+    mShopMendUsed = false;
+    mShopChosenSlot = -1;
     for (UpgradeOffer& offer : mUpgradeOffers)
         offer = {};
 
-    int chosen = 0;
-    int attempts = 0;
-    constexpr int kindCount = (int)UpgradeKind::Count;
-    while (chosen < 3 && attempts < 64)
-    {
-        ++attempts;
-        const int kind = (int)RandomRange(0.0f, (float)kindCount - 0.001f);
-        bool duplicate = false;
-        for (int i = 0; i < chosen; ++i)
-        {
-            if ((int)mUpgradeOffers[(size_t)i].Kind == kind)
-                duplicate = true;
-        }
-        if (duplicate)
-            continue;
-
-        UpgradeOffer& offer = mUpgradeOffers[(size_t)chosen];
-        offer.Valid = true;
-        offer.Kind = (UpgradeKind)kind;
-        offer.Cost = UpgradeBaseCost +
-            UpgradeCostStep * mUpgradeLevels[(size_t)kind];
-        ++chosen;
-    }
-
+    DealUpgradeOffers(nullptr, 0);
     PushEvent(EventType::UpgradeOffered, -1);
 }
 
@@ -2347,6 +2658,8 @@ int SurvivalGame::GetUpgradeCost(int slot) const
         return 0;
 
     const UpgradeKind kind = mUpgradeOffers[(size_t)slot].Kind;
+    if (kind >= UpgradeKind::Riposte && kind < UpgradeKind::Count)
+        return SignetCost;
     return UpgradeBaseCost + UpgradeCostStep * mUpgradeLevels[(int)kind];
 }
 
@@ -2354,10 +2667,14 @@ bool SurvivalGame::TryBuyUpgrade(int slot)
 {
     if (mPhase != GamePhase::Choosing)
         return false;
+    if (mShopCoreBought)
+        return false;
     if (slot < 0 || slot >= 3 || !mUpgradeOffers[(size_t)slot].Valid)
         return false;
 
     const UpgradeKind kind = mUpgradeOffers[(size_t)slot].Kind;
+    if (mUpgradeLevels[(int)kind] >= GetUpgradeMaxLevel(kind))
+        return false;
     const int cost = GetUpgradeCost(slot);
     if (mShards < cost)
         return false;
@@ -2371,8 +2688,60 @@ bool SurvivalGame::TryBuyUpgrade(int slot)
         mHealth = std::min(mMaxHealth, mHealth + 1);
     }
 
-    // The same card can be bought again at the next price step.
+    // One core card per shop; the rest of the cards grey out for this pylon.
+    mShopCoreBought = true;
+    mShopChosenSlot = slot;
     mUpgradeOffers[(size_t)slot].Cost = GetUpgradeCost(slot);
+    PushEvent(EventType::UpgradePurchased, -1);
+    return true;
+}
+
+bool SurvivalGame::CanRerollShop() const
+{
+    return mPhase == GamePhase::Choosing &&
+           !mShopCoreBought &&
+           mShards >= GetShopRerollCost() &&
+           CountUpgradeableKinds() > 3;
+}
+
+bool SurvivalGame::TryRerollShop()
+{
+    if (!CanRerollShop())
+        return false;
+
+    mShards -= GetShopRerollCost();
+    ++mShopRerollCount;
+
+    UpgradeKind previous[3] = {};
+    int previousCount = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (mUpgradeOffers[(size_t)i].Valid)
+            previous[previousCount++] = mUpgradeOffers[(size_t)i].Kind;
+    }
+    for (UpgradeOffer& offer : mUpgradeOffers)
+        offer = {};
+    DealUpgradeOffers(previous, previousCount);
+    PushEvent(EventType::UpgradeOffered, -1);
+    return true;
+}
+
+bool SurvivalGame::CanMendInShop() const
+{
+    return mPhase == GamePhase::Choosing &&
+           !mShopMendUsed &&
+           mHealth < mMaxHealth &&
+           mShards >= ShopMendCost;
+}
+
+bool SurvivalGame::TryMendInShop()
+{
+    if (!CanMendInShop())
+        return false;
+
+    mShards -= ShopMendCost;
+    ++mHealth;
+    mShopMendUsed = true;
     PushEvent(EventType::UpgradePurchased, -1);
     return true;
 }
@@ -2383,6 +2752,10 @@ void SurvivalGame::ContinueShopping()
         return;
 
     mPhase = GamePhase::Purify;
+    mShopCoreBought = false;
+    mShopRerollCount = 0;
+    mShopMendUsed = false;
+    mShopChosenSlot = -1;
     for (UpgradeOffer& offer : mUpgradeOffers)
         offer = {};
     PushEvent(EventType::UpgradeSkipped, -1);
@@ -2399,6 +2772,9 @@ const char* SurvivalGame::UpgradeName(UpgradeKind kind)
     case UpgradeKind::Vitality: return "IRON HEART";
     case UpgradeKind::Soul: return "SOUL HARVEST";
     case UpgradeKind::Guard: return "BULWARK";
+    case UpgradeKind::Riposte: return "RIPOSTE SEAL";
+    case UpgradeKind::VolatileReturn: return "VOLATILE RETURN";
+    case UpgradeKind::VeilConduit: return "VEIL CONDUIT";
     default: return "UNKNOWN";
     }
 }
@@ -2414,48 +2790,62 @@ const char* SurvivalGame::UpgradeDescription(UpgradeKind kind)
     case UpgradeKind::Vitality: return "Max vitality +1, heal 1.";
     case UpgradeKind::Soul: return "Soul meter gain +30%.";
     case UpgradeKind::Guard: return "Guard cooldown -25%, perfect window +0.05 s.";
+    case UpgradeKind::Riposte: return "Perfect parry arms the next swing: +1 dmg, wider, heavy stagger.";
+    case UpgradeKind::VolatileReturn: return "Reflected fireballs detonate for 1 extra damage in 2.6 m.";
+    case UpgradeKind::VeilConduit: return "Dashing through fire eats it: +soul, refunds bolt and dash.";
     default: return "";
     }
 }
 
 int SurvivalGame::MeleeDamageValue() const
 {
-    return 1 + mUpgradeLevels[(int)UpgradeKind::Blade];
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Blade],
+                               UpgradeMaxStatLevel);
+    return 1 + level;
 }
 
 float SurvivalGame::MeleeRangeValue() const
 {
-    return MeleeRange + 0.4f * (float)mUpgradeLevels[(int)UpgradeKind::Reach];
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Reach],
+                               UpgradeMaxStatLevel);
+    return MeleeRange + 0.4f * (float)level;
 }
 
 float SurvivalGame::MeleeArcCosValue() const
 {
-    const float degrees = 55.0f + 10.0f * (float)mUpgradeLevels[(int)UpgradeKind::Reach];
+    // Max level 3 -> 85 degrees, well inside 180 so cos never flips sign.
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Reach],
+                               UpgradeMaxStatLevel);
+    const float degrees = 55.0f + 10.0f * (float)level;
     return std::cos(degrees * Pi / 180.0f);
 }
 
 float SurvivalGame::BoltCooldownValue() const
 {
-    return BoltCooldownTime *
-        std::pow(0.85f, (float)mUpgradeLevels[(int)UpgradeKind::Bolt]);
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Bolt],
+                               UpgradeMaxStatLevel);
+    return BoltCooldownTime * std::pow(0.85f, (float)level);
 }
 
 float SurvivalGame::DashCooldownValue() const
 {
-    return DashCooldownTime *
-        std::pow(0.80f, (float)mUpgradeLevels[(int)UpgradeKind::Dash]);
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Dash],
+                               UpgradeMaxStatLevel);
+    return DashCooldownTime * std::pow(0.80f, (float)level);
 }
 
 float SurvivalGame::BlockCooldownValue() const
 {
-    return BlockCooldownTime *
-        std::pow(0.75f, (float)mUpgradeLevels[(int)UpgradeKind::Guard]);
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Guard],
+                               UpgradeMaxStatLevel);
+    return BlockCooldownTime * std::pow(0.75f, (float)level);
 }
 
 float SurvivalGame::PerfectBlockWindowValue() const
 {
-    return PerfectBlockWindow +
-        0.05f * (float)mUpgradeLevels[(int)UpgradeKind::Guard];
+    const int level = std::min(mUpgradeLevels[(int)UpgradeKind::Guard],
+                               UpgradeMaxStatLevel);
+    return PerfectBlockWindow + 0.05f * (float)level;
 }
 
 void SurvivalGame::SpawnLichBolt(int lichIndex)
@@ -2522,7 +2912,8 @@ void SurvivalGame::SteerAroundObstacles(float x, float z, float radius,
     }
 }
 
-void SurvivalGame::UpdatePlayer(float dt, float inputX, float inputZ)
+void SurvivalGame::UpdatePlayer(float dt, float inputX, float inputZ,
+                                float aimX, float aimZ)
 {
     if (mPlayer.DashTime > 0.0f)
     {
@@ -2553,6 +2944,8 @@ void SurvivalGame::UpdatePlayer(float dt, float inputX, float inputZ)
         len = 1.0f;
     }
 
+    // Movement stays at full speed during a swing (backpedal kiting keeps
+    // 100% speed); guarding scales it as before.
     const float moveSpeed = PlayerSpeed *
         (mPlayer.Blocking ? BlockMoveScale : 1.0f) * mHexSlow;
     mPlayer.VelX = inputX * moveSpeed;
@@ -2560,8 +2953,25 @@ void SurvivalGame::UpdatePlayer(float dt, float inputX, float inputZ)
     mPlayer.X += mPlayer.VelX * dt;
     mPlayer.Z += mPlayer.VelZ * dt;
 
-    if (len > 0.05f)
+    const bool swingYawLocked =
+        mMeleePhase == MeleePhase::Windup ||
+        mMeleePhase == MeleePhase::Active ||
+        (mMeleePhase == MeleePhase::Recover &&
+         mMeleePhaseTimer < MeleeYawLockRecover);
+    if (mPlayer.Blocking)
+    {
+        // Guard faces the camera aim; movement stays camera-relative.
+        if (Length2(aimX, aimZ) > 0.05f)
+            mPlayer.Yaw = std::atan2(aimX, aimZ);
+    }
+    else if (swingYawLocked)
+    {
+        mPlayer.Yaw = mPlayer.AttackYaw;
+    }
+    else if (len > 0.05f)
+    {
         mPlayer.Yaw = std::atan2(inputX, inputZ);
+    }
 
     ClampToWorld(mPlayer.X, mPlayer.Z, WorldRadius - PlayerRadius);
     ResolveStaticColliders(mPlayer.X, mPlayer.Z, PlayerRadius);
@@ -2961,6 +3371,8 @@ void SurvivalGame::UpdateFireballs(float dt)
                 PushEvent(EventType::FireballBurst, -1, fireball.X, fireball.Z);
                 if (enemy.Health <= 0)
                     KillSkull(i, enemy.X, enemy.Z);
+                if (HasUpgrade(UpgradeKind::VolatileReturn))
+                    ApplyVolatileReturnBlast(fireball.X, fireball.Z);
                 fireball.Active = false;
                 consumed = true;
             }
@@ -2981,6 +3393,8 @@ void SurvivalGame::UpdateFireballs(float dt)
                 PushEvent(EventType::FireballBurst, -1, fireball.X, fireball.Z);
                 if (zombie.Health <= 0)
                     KillZombie(i, zombie.X, zombie.Z);
+                if (HasUpgrade(UpgradeKind::VolatileReturn))
+                    ApplyVolatileReturnBlast(fireball.X, fireball.Z);
                 fireball.Active = false;
                 consumed = true;
             }
@@ -3001,6 +3415,8 @@ void SurvivalGame::UpdateFireballs(float dt)
                 PushEvent(EventType::FireballBurst, -1, fireball.X, fireball.Z);
                 if (warden.Health <= 0)
                     KillWarden(i, warden.X, warden.Z);
+                if (HasUpgrade(UpgradeKind::VolatileReturn))
+                    ApplyVolatileReturnBlast(fireball.X, fireball.Z);
                 fireball.Active = false;
                 consumed = true;
             }
@@ -3021,6 +3437,8 @@ void SurvivalGame::UpdateFireballs(float dt)
                 PushEvent(EventType::FireballBurst, -1, fireball.X, fireball.Z);
                 if (lich.Health <= 0)
                     KillLich(i, lich.X, lich.Z);
+                if (HasUpgrade(UpgradeKind::VolatileReturn))
+                    ApplyVolatileReturnBlast(fireball.X, fireball.Z);
                 fireball.Active = false;
                 consumed = true;
             }
@@ -3037,6 +3455,8 @@ void SurvivalGame::UpdateFireballs(float dt)
                     PushEvent(EventType::FireballBurst, -1, fireball.X, fireball.Z);
                     if (mBoss.Health <= 0)
                         KillBoss();
+                    if (HasUpgrade(UpgradeKind::VolatileReturn))
+                        ApplyVolatileReturnBlast(fireball.X, fireball.Z);
                     fireball.Active = false;
                     consumed = true;
                 }
@@ -3051,10 +3471,12 @@ void SurvivalGame::UpdateFireballs(float dt)
             fireball.PrevX, fireball.PrevZ,
             fireball.X, fireball.Z);
 
-        if (distSq <= hitRadius * hitRadius)
+        // Level 1: frontal shield arc at BlockRadius (1.9 m), resolved before
+        // the body circle. Covers both holding the guard and the brief
+        // post-parry grace window that defuses tightly spaced follow-ups.
+        if (mPlayer.Blocking || mParryGraceTimer > 0.0f)
         {
-            // Parry: only fireballs entering the guarded frontal arc bounce.
-            if (mPlayer.Blocking)
+            if (distSq <= BlockRadius * BlockRadius)
             {
                 const float dx = fireball.X - mPlayer.X;
                 const float dz = fireball.Z - mPlayer.Z;
@@ -3063,99 +3485,212 @@ void SurvivalGame::UpdateFireballs(float dt)
                 const float facingZ = std::cos(mPlayer.Yaw);
                 const bool frontal = len < 1e-4f ||
                     (dx * facingX + dz * facingZ) / len >= BlockArcCos;
-                if (frontal)
+                const bool approaching =
+                    fireball.VelX * facingX + fireball.VelZ * facingZ < 0.0f;
+                if (frontal && approaching)
                 {
-                    float targetX = fireball.X - fireball.VelX;
-                    float targetZ = fireball.Z - fireball.VelZ;
-                    if (fireball.OwnerKind == 2 && mBoss.Active)
+                    if (mPlayer.Blocking)
                     {
-                        targetX = mBoss.X;
-                        targetZ = mBoss.Z;
-                    }
-                    else if (fireball.OwnerKind == 1 &&
-                        fireball.Owner >= 0 && fireball.Owner < MaxLiches &&
-                        mLiches[(size_t)fireball.Owner].Active)
-                    {
-                        targetX = mLiches[(size_t)fireball.Owner].X;
-                        targetZ = mLiches[(size_t)fireball.Owner].Z;
-                    }
-                    else if (fireball.OwnerKind == 0 &&
-                             fireball.Owner >= 0 && fireball.Owner < MaxEnemies &&
-                             mEnemies[(size_t)fireball.Owner].Active)
-                    {
-                        targetX = mEnemies[(size_t)fireball.Owner].X;
-                        targetZ = mEnemies[(size_t)fireball.Owner].Z;
-                    }
+                        float targetX = fireball.X - fireball.VelX;
+                        float targetZ = fireball.Z - fireball.VelZ;
+                        if (fireball.OwnerKind == 2 && mBoss.Active)
+                        {
+                            targetX = mBoss.X;
+                            targetZ = mBoss.Z;
+                        }
+                        else if (fireball.OwnerKind == 1 &&
+                            fireball.Owner >= 0 && fireball.Owner < MaxLiches &&
+                            mLiches[(size_t)fireball.Owner].Active)
+                        {
+                            targetX = mLiches[(size_t)fireball.Owner].X;
+                            targetZ = mLiches[(size_t)fireball.Owner].Z;
+                        }
+                        else if (fireball.OwnerKind == 0 &&
+                                 fireball.Owner >= 0 && fireball.Owner < MaxEnemies &&
+                                 mEnemies[(size_t)fireball.Owner].Active)
+                        {
+                            targetX = mEnemies[(size_t)fireball.Owner].X;
+                            targetZ = mEnemies[(size_t)fireball.Owner].Z;
+                        }
 
-                    float aimX = targetX - fireball.X;
-                    float aimZ = targetZ - fireball.Z;
-                    float aimLen = Length2(aimX, aimZ);
-                    if (aimLen < 1e-4f)
-                    {
-                        aimX = -fireball.VelX;
-                        aimZ = -fireball.VelZ;
-                        aimLen = Length2(aimX, aimZ);
-                    }
-                    if (aimLen < 1e-4f)
-                    {
-                        aimX = 0.0f;
-                        aimZ = 1.0f;
-                        aimLen = 1.0f;
-                    }
+                        float aimX = targetX - fireball.X;
+                        float aimZ = targetZ - fireball.Z;
+                        float aimLen = Length2(aimX, aimZ);
+                        if (aimLen < 1e-4f)
+                        {
+                            aimX = -fireball.VelX;
+                            aimZ = -fireball.VelZ;
+                            aimLen = Length2(aimX, aimZ);
+                        }
+                        if (aimLen < 1e-4f)
+                        {
+                            aimX = 0.0f;
+                            aimZ = 1.0f;
+                            aimLen = 1.0f;
+                        }
 
-                    const float speed =
-                        Length2(fireball.VelX, fireball.VelZ) * ReflectedSpeedScale;
-                    fireball.Reflected = true;
-                    fireball.Owner = -1;
-                    fireball.OwnerKind = -1;
-                    fireball.Age = 0.0f;
-                    fireball.VelX = aimX / aimLen * speed;
-                    fireball.VelZ = aimZ / aimLen * speed;
-                    fireball.X += aimX / aimLen * 0.2f;
-                    fireball.Z += aimZ / aimLen * 0.2f;
-                    fireball.PrevX = fireball.X;
-                    fireball.PrevZ = fireball.Z;
+                        const float speed =
+                            Length2(fireball.VelX, fireball.VelZ) * ReflectedSpeedScale;
+                        fireball.Reflected = true;
+                        fireball.Owner = -1;
+                        fireball.OwnerKind = -1;
+                        fireball.Age = 0.0f;
+                        fireball.VelX = aimX / aimLen * speed;
+                        fireball.VelZ = aimZ / aimLen * speed;
+                        fireball.X += aimX / aimLen * 0.2f;
+                        fireball.Z += aimZ / aimLen * 0.2f;
+                        fireball.PrevX = fireball.X;
+                        fireball.PrevZ = fireball.Z;
 
-                    const bool perfect = mPlayer.BlockHeldTime <= PerfectBlockWindowValue();
-                    if (perfect)
-                    {
-                        AddSoul(SoulPerPerfectBlock);
-                        PushEvent(EventType::PerfectBlock, -1, fireball.X, fireball.Z);
+                        const bool perfect =
+                            mPlayer.BlockHeldTime <= PerfectBlockWindowValue();
+                        if (perfect)
+                        {
+                            AddSoul(SoulPerPerfectBlock);
+                            PushEvent(EventType::PerfectBlock, -1, fireball.X, fireball.Z);
+                            TriggerPylonResonanceForPerfectBlock();
+                            if (HasUpgrade(UpgradeKind::Riposte))
+                                mRiposteTimer = RiposteDuration;
+                        }
+                        else
+                        {
+                            mPlayer.BlockCooldown = BlockCooldownValue();
+                            PushEvent(EventType::BlockSuccess, -1, fireball.X, fireball.Z);
+                        }
+                        mParryGraceTimer = perfect ? ParryGracePerfect : ParryGraceNormal;
+                        mPlayer.Blocking = false;
+                        mPlayer.BlockHeldTime = 0.0f;
+                        PushEvent(EventType::FireballReflected, -1, fireball.X, fireball.Z);
                     }
                     else
                     {
-                        mPlayer.BlockCooldown = BlockCooldownValue();
-                        PushEvent(EventType::BlockSuccess, -1, fireball.X, fireball.Z);
+                        // Post-parry chain protection: defuse without hurt,
+                        // soul gain or cooldown reset.
+                        PushEvent(EventType::FireballBurst, fireball.Owner,
+                                  fireball.X, fireball.Z);
+                        fireball.Active = false;
                     }
-
-                    mPlayer.Blocking = false;
-                    mPlayer.BlockHeldTime = 0.0f;
-                    PushEvent(EventType::FireballReflected, -1, fireball.X, fireball.Z);
                     continue;
                 }
             }
+        }
 
+        // Level 2: body hit circle for anything the shield did not catch.
+        if (distSq <= hitRadius * hitRadius)
+        {
             PushEvent(EventType::FireballBurst, fireball.Owner, fireball.X, fireball.Z);
             fireball.Active = false;
             if (mInvulnerableTimer <= 0.0f && mState == RunState::Playing)
+            {
                 ApplyPlayerHit();
+            }
+            else if (mPlayer.DashTime > 0.0f &&
+                     HasUpgrade(UpgradeKind::VeilConduit) &&
+                     !mVeilConduitDashUsed)
+            {
+                // Veil Conduit: devouring a shot mid-dash feeds soul and
+                // refunds both cooldowns (once per dash).
+                mVeilConduitDashUsed = true;
+                AddSoul(VeilConduitSoulGain);
+                mBoltCooldown = std::max(0.0f,
+                    mBoltCooldown - VeilConduitBoltRefund);
+                mPlayer.DashCooldown = std::max(0.0f,
+                    mPlayer.DashCooldown - VeilConduitDashRefund);
+            }
         }
     }
 }
 
-bool SurvivalGame::TryMelee()
+void SurvivalGame::CancelMelee()
+{
+    mMeleePhase = MeleePhase::Idle;
+    mMeleePhaseTimer = 0.0f;
+    mBufferedMelee = false;
+    mMeleeRiposteActive = false;
+}
+
+bool SurvivalGame::TryMelee(float aimX, float aimZ)
 {
     if (mMeleeCooldown > 0.0f)
         return false;
 
-    mMeleeCooldown = MeleeCooldownTime;
-    PushEvent(EventType::MeleeSwung);
+    const float aimLen = Length2(aimX, aimZ);
+    mPlayer.AttackYaw = aimLen > 0.05f ? std::atan2(aimX, aimZ) : mPlayer.Yaw;
+    mPlayer.Yaw = mPlayer.AttackYaw;
+    // Windup and active frames cannot guard; drop any held guard now.
+    if (mPlayer.Blocking)
+    {
+        mPlayer.Blocking = false;
+        mPlayer.BlockHeldTime = 0.0f;
+    }
 
-    const float dirX = std::sin(mPlayer.Yaw);
-    const float dirZ = std::cos(mPlayer.Yaw);
-    const float meleeRange = MeleeRangeValue();
+    mMeleeCooldown = MeleeCooldownTime;
+    mMeleePhase = MeleePhase::Windup;
+    mMeleePhaseTimer = 0.0f;
+    mMeleeRiposteActive = false;
+    mMeleeHitSkulls = 0;
+    mMeleeHitZombies = 0;
+    mMeleeHitWardens = 0;
+    mMeleeHitLiches = 0;
+    mMeleeHitPylons = 0;
+    mMeleeHitBoss = false;
+    mMeleeEmittedHit = false;
+    PushEvent(EventType::MeleeSwung);
+    return true;
+}
+
+void SurvivalGame::UpdateMelee(float dt)
+{
+    if (mMeleePhase == MeleePhase::Idle)
+        return;
+
+    mMeleePhaseTimer += dt;
+    if (mMeleePhase == MeleePhase::Windup)
+    {
+        if (mMeleePhaseTimer < MeleeWindupTime)
+            return;
+        mMeleePhaseTimer -= MeleeWindupTime;
+        mMeleePhase = MeleePhase::Active;
+        // Riposte Seal is consumed when this swing enters its active frames.
+        if (mRiposteTimer > 0.0f && HasUpgrade(UpgradeKind::Riposte))
+        {
+            mRiposteTimer = 0.0f;
+            mMeleeRiposteActive = true;
+        }
+    }
+
+    if (mMeleePhase == MeleePhase::Active)
+    {
+        // Every active step sweeps the fan; the hit masks guarantee a target
+        // is struck at most once per swing while latecomers can still be cut.
+        PerformMeleeSweep();
+        if (mMeleePhaseTimer >= MeleeActiveTime)
+        {
+            mMeleePhaseTimer -= MeleeActiveTime;
+            mMeleePhase = MeleePhase::Recover;
+        }
+        return;
+    }
+
+    if (mMeleePhase == MeleePhase::Recover &&
+        mMeleePhaseTimer >= MeleeRecoverTime)
+    {
+        mMeleePhase = MeleePhase::Idle;
+        mMeleePhaseTimer = 0.0f;
+    }
+}
+
+void SurvivalGame::PerformMeleeSweep()
+{
+    const bool riposte = mMeleeRiposteActive;
+    const float dirX = std::sin(mPlayer.AttackYaw);
+    const float dirZ = std::cos(mPlayer.AttackYaw);
+    const float meleeRange = MeleeRangeValue() *
+        (riposte ? RiposteRangeScale : 1.0f);
     const float meleeArcCos = MeleeArcCosValue();
-    const int meleeDamage = MeleeDamageValue();
+    const int meleeDamage = MeleeDamageValue() + (riposte ? 1 : 0);
+    const float knockback = MeleeKnockback *
+        (riposte ? RiposteKnockbackScale : 1.0f);
     bool hitAnything = false;
     float hitX = mPlayer.X + dirX * meleeRange;
     float hitZ = mPlayer.Z + dirZ * meleeRange;
@@ -3175,17 +3710,18 @@ bool SurvivalGame::TryMelee()
     for (int i = 0; i < mActiveEnemyCount; ++i)
     {
         Enemy& enemy = mEnemies[(size_t)i];
-        if (!enemy.Active)
+        if (!enemy.Active || (mMeleeHitSkulls & (1u << i)))
             continue;
 
         float dist = 0.0f;
         if (!inArc(enemy.X, enemy.Z, meleeRange, dist))
             continue;
 
+        mMeleeHitSkulls |= (1u << i);
         enemy.Health -= meleeDamage;
         enemy.HitFlash = 0.15f;
-        enemy.VelX = dirX * MeleeKnockback;
-        enemy.VelZ = dirZ * MeleeKnockback;
+        enemy.VelX = dirX * knockback;
+        enemy.VelZ = dirZ * knockback;
         hitAnything = true;
         hitX = enemy.X;
         hitZ = enemy.Z;
@@ -3197,62 +3733,86 @@ bool SurvivalGame::TryMelee()
     for (int i = 0; i < mActiveZombieCount; ++i)
     {
         Zombie& zombie = mZombies[(size_t)i];
-        if (!zombie.Active)
+        if (!zombie.Active || (mMeleeHitZombies & (1u << i)))
             continue;
 
         float dist = 0.0f;
         if (!inArc(zombie.X, zombie.Z, meleeRange + 0.2f, dist))
             continue;
 
+        mMeleeHitZombies |= (1u << i);
         zombie.Health -= meleeDamage;
         zombie.HitFlash = 0.15f;
-        zombie.VelX = dirX * MeleeKnockback;
-        zombie.VelZ = dirZ * MeleeKnockback;
+        zombie.VelX = dirX * knockback;
+        zombie.VelZ = dirZ * knockback;
         hitAnything = true;
         hitX = zombie.X;
         hitZ = zombie.Z;
 
         if (zombie.Health <= 0)
+        {
             KillZombie(i, zombie.X, zombie.Z);
+        }
+        else if (riposte)
+        {
+            // Riposte Seal staggers even the risen into a full recover.
+            zombie.Phase = ZombiePhase::Recover;
+            zombie.PhaseTimer = 0.0f;
+        }
     }
 
     for (int i = 0; i < MaxWardens; ++i)
     {
         Warden& warden = mWardens[(size_t)i];
-        if (!warden.Active)
+        if (!warden.Active || (mMeleeHitWardens & (1u << i)))
             continue;
 
         float dist = 0.0f;
         if (!inArc(warden.X, warden.Z, meleeRange + 0.35f, dist))
             continue;
 
+        mMeleeHitWardens |= (1u << i);
         warden.Health -= meleeDamage;
         warden.HitFlash = 0.15f;
         // Heavy elite: the sword only nudges it.
-        warden.VelX += dirX * MeleeKnockback * 0.35f;
-        warden.VelZ += dirZ * MeleeKnockback * 0.35f;
+        warden.VelX += dirX * knockback * 0.35f;
+        warden.VelZ += dirZ * knockback * 0.35f;
         hitAnything = true;
         hitX = warden.X;
         hitZ = warden.Z;
 
         if (warden.Health <= 0)
+        {
             KillWarden(i, warden.X, warden.Z);
+        }
+        else if (riposte)
+        {
+            // Riposte Seal forces living wardens into a recover stagger and
+            // shoves them visibly out of their stance.
+            warden.Phase = WardenPhase::Recover;
+            warden.PhaseTimer = 0.0f;
+            warden.X += dirX * 0.6f;
+            warden.Z += dirZ * 0.6f;
+            ClampToWorld(warden.X, warden.Z, WorldRadius - 1.2f);
+            ResolveStaticColliders(warden.X, warden.Z, 0.9f);
+        }
     }
 
     for (int i = 0; i < MaxLiches; ++i)
     {
         Lich& lich = mLiches[(size_t)i];
-        if (!lich.Active)
+        if (!lich.Active || (mMeleeHitLiches & (1u << i)))
             continue;
 
         float dist = 0.0f;
         if (!inArc(lich.X, lich.Z, meleeRange + 0.2f, dist))
             continue;
 
+        mMeleeHitLiches |= (1u << i);
         lich.Health -= meleeDamage;
         lich.HitFlash = 0.15f;
-        lich.VelX += dirX * MeleeKnockback * 0.5f;
-        lich.VelZ += dirZ * MeleeKnockback * 0.5f;
+        lich.VelX += dirX * knockback * 0.5f;
+        lich.VelZ += dirZ * knockback * 0.5f;
         hitAnything = true;
         hitX = lich.X;
         hitZ = lich.Z;
@@ -3261,12 +3821,17 @@ bool SurvivalGame::TryMelee()
             KillLich(i, lich.X, lich.Z);
     }
 
-    if (mBoss.Active)
+    if (mBoss.Active && !mMeleeHitBoss)
     {
         float dist = 0.0f;
         if (inArc(mBoss.X, mBoss.Z, meleeRange + BossRadius, dist))
         {
-            mBoss.Health -= meleeDamage;
+            mMeleeHitBoss = true;
+            int damage = meleeDamage;
+            // Wall stagger is a tactical opening: melee breaks +1 extra.
+            if (mBoss.State == BossState::WallStagger)
+                ++damage;
+            mBoss.Health -= damage;
             mBoss.HitFlash = 0.15f;
             hitAnything = true;
             hitX = mBoss.X;
@@ -3280,24 +3845,201 @@ bool SurvivalGame::TryMelee()
     for (int i = 0; i < mActivePylonCount; ++i)
     {
         Pylon& pylon = mPylons[(size_t)i];
-        if (!pylon.InUse || !pylon.Alive)
+        if (!pylon.InUse || !pylon.Alive || (mMeleeHitPylons & (1u << i)))
             continue;
 
         float dist = 0.0f;
         if (!inArc(pylon.X, pylon.Z, meleeRange + PylonRadius, dist))
             continue;
 
-        pylon.Health -= meleeDamage;
+        mMeleeHitPylons |= (1u << i);
+        const bool resonant = pylon.ResonanceTimer > 0.0f;
+        pylon.Health -= meleeDamage + (resonant ? 1 : 0);
         pylon.HitFlash = 0.15f;
         hitAnything = true;
         hitX = pylon.X;
         hitZ = pylon.Z;
         PushEvent(EventType::PylonDamaged, i, pylon.X, pylon.Z);
+        if (resonant)
+        {
+            pylon.ResonanceTimer = 0.0f;
+            TriggerPylonResonanceBurst(pylon.X, pylon.Z);
+            PushEvent(EventType::PylonResonanceBurst, i, pylon.X, pylon.Z);
+        }
     }
 
-    if (hitAnything)
+    if (hitAnything && !mMeleeEmittedHit)
+    {
+        mMeleeEmittedHit = true;
         PushEvent(EventType::MeleeHit, -1, hitX, hitZ);
-    return true;
+    }
+}
+
+void SurvivalGame::TriggerPylonResonanceForPerfectBlock()
+{
+    // Nearest living pylon inside the resonance radius.
+    int best = -1;
+    float bestDistSq = PylonResonanceRadius * PylonResonanceRadius;
+    for (int i = 0; i < mActivePylonCount; ++i)
+    {
+        const Pylon& pylon = mPylons[(size_t)i];
+        if (!pylon.InUse || !pylon.Alive)
+            continue;
+        const float dx = pylon.X - mPlayer.X;
+        const float dz = pylon.Z - mPlayer.Z;
+        const float distSq = dx * dx + dz * dz;
+        if (distSq <= bestDistSq)
+        {
+            bestDistSq = distSq;
+            best = i;
+        }
+    }
+    if (best < 0)
+        return;
+
+    Pylon& pylon = mPylons[(size_t)best];
+    pylon.ResonanceTimer = PylonResonanceDuration;
+    // Instant opening cut: never below 1 HP, the final blow is always melee.
+    if (pylon.Health > 1)
+    {
+        pylon.Health -= 1;
+        pylon.HitFlash = 0.15f;
+    }
+    PushEvent(EventType::PylonResonated, best, pylon.X, pylon.Z);
+}
+
+void SurvivalGame::TriggerPylonResonanceBurst(float px, float pz)
+{
+    const float radiusSq = PylonResonanceShockRadius * PylonResonanceShockRadius;
+
+    for (int i = 0; i < mActiveZombieCount; ++i)
+    {
+        Zombie& zombie = mZombies[(size_t)i];
+        if (!zombie.Active)
+            continue;
+        const float dx = zombie.X - px;
+        const float dz = zombie.Z - pz;
+        const float distSq = dx * dx + dz * dz;
+        if (distSq > radiusSq)
+            continue;
+        const float len = Length2(dx, dz);
+        const float nx = len > 1e-4f ? dx / len : 0.0f;
+        const float nz = len > 1e-4f ? dz / len : 1.0f;
+        zombie.VelX = nx * PylonResonanceKnockback;
+        zombie.VelZ = nz * PylonResonanceKnockback;
+        zombie.HitFlash = 0.15f;
+        if (zombie.Phase == ZombiePhase::Chase ||
+            zombie.Phase == ZombiePhase::Recover)
+        {
+            zombie.Phase = ZombiePhase::Recover;
+            zombie.PhaseTimer = 0.0f;
+        }
+    }
+
+    for (int i = 0; i < mActiveEnemyCount; ++i)
+    {
+        Enemy& enemy = mEnemies[(size_t)i];
+        if (!enemy.Active)
+            continue;
+        const float dx = enemy.X - px;
+        const float dz = enemy.Z - pz;
+        const float distSq = dx * dx + dz * dz;
+        if (distSq > radiusSq)
+            continue;
+        const float len = Length2(dx, dz);
+        const float nx = len > 1e-4f ? dx / len : 0.0f;
+        const float nz = len > 1e-4f ? dz / len : 1.0f;
+        enemy.VelX = nx * PylonResonanceKnockback;
+        enemy.VelZ = nz * PylonResonanceKnockback;
+        enemy.HitFlash = 0.15f;
+    }
+
+    for (int i = 0; i < MaxWardens; ++i)
+    {
+        Warden& warden = mWardens[(size_t)i];
+        if (!warden.Active || warden.Phase == WardenPhase::Charge)
+            continue;
+        const float dx = warden.X - px;
+        const float dz = warden.Z - pz;
+        const float distSq = dx * dx + dz * dz;
+        if (distSq > radiusSq)
+            continue;
+        const float len = Length2(dx, dz);
+        const float nx = len > 1e-4f ? dx / len : 0.0f;
+        const float nz = len > 1e-4f ? dz / len : 1.0f;
+        warden.VelX += nx * PylonResonanceKnockback * 0.5f;
+        warden.VelZ += nz * PylonResonanceKnockback * 0.5f;
+        warden.HitFlash = 0.15f;
+    }
+}
+
+void SurvivalGame::ApplyVolatileReturnBlast(float x, float z)
+{
+    if (!HasUpgrade(UpgradeKind::VolatileReturn))
+        return;
+
+    // Cyan soul-fire burst at the impact point (reuses BoltBurst feedback).
+    PushEvent(EventType::BoltBurst, -1, x, z);
+
+    const float radiusSq = VolatileReturnRadius * VolatileReturnRadius;
+    auto within = [&](float px, float pz)
+    {
+        const float dx = px - x;
+        const float dz = pz - z;
+        return dx * dx + dz * dz <= radiusSq;
+    };
+
+    for (int i = 0; i < mActiveEnemyCount; ++i)
+    {
+        Enemy& enemy = mEnemies[(size_t)i];
+        if (!enemy.Active || !within(enemy.X, enemy.Z))
+            continue;
+        enemy.Health -= 1;
+        enemy.HitFlash = 0.15f;
+        if (enemy.Health <= 0)
+            KillSkull(i, enemy.X, enemy.Z);
+    }
+
+    for (int i = 0; i < mActiveZombieCount; ++i)
+    {
+        Zombie& zombie = mZombies[(size_t)i];
+        if (!zombie.Active || !within(zombie.X, zombie.Z))
+            continue;
+        zombie.Health -= 1;
+        zombie.HitFlash = 0.15f;
+        if (zombie.Health <= 0)
+            KillZombie(i, zombie.X, zombie.Z);
+    }
+
+    for (int i = 0; i < MaxWardens; ++i)
+    {
+        Warden& warden = mWardens[(size_t)i];
+        if (!warden.Active || !within(warden.X, warden.Z))
+            continue;
+        warden.Health -= 1;
+        warden.HitFlash = 0.15f;
+        if (warden.Health <= 0)
+            KillWarden(i, warden.X, warden.Z);
+    }
+
+    for (int i = 0; i < MaxLiches; ++i)
+    {
+        Lich& lich = mLiches[(size_t)i];
+        if (!lich.Active || !within(lich.X, lich.Z))
+            continue;
+        lich.Health -= 1;
+        lich.HitFlash = 0.15f;
+        if (lich.Health <= 0)
+            KillLich(i, lich.X, lich.Z);
+    }
+
+    if (mBoss.Active && within(mBoss.X, mBoss.Z))
+    {
+        mBoss.Health -= 1;
+        mBoss.HitFlash = 0.15f;
+        if (mBoss.Health <= 0)
+            KillBoss();
+    }
 }
 
 bool SurvivalGame::TryFireBolt(float aimX, float aimZ)
@@ -3351,6 +4093,7 @@ bool SurvivalGame::TryUltimate()
 
     mPlayer.SoulMeter = 0.0f;
     mInvulnerableTimer = std::max(mInvulnerableTimer, UltimateInvulnTime);
+    CancelMelee();
     PushEvent(EventType::UltimateCast, -1, mPlayer.X, mPlayer.Z);
 
     bool hitAnything = false;
@@ -3604,6 +4347,86 @@ void SurvivalGame::UpdateBolts(float dt)
     }
 }
 
+int SurvivalGame::AcquireSkullSlotForGuard()
+{
+    const int freeSlot = FirstFreeEnemySlot();
+    if (freeSlot >= 0)
+        return freeSlot;
+
+    // Pools are full: conscript the farthest ambient skull (outside 22 m and
+    // not mid-windup) so late-game pylon guards never silently fail to spawn.
+    int best = -1;
+    float bestDist = 22.0f;
+    for (int i = 0; i < MaxEnemies; ++i)
+    {
+        const Enemy& enemy = mEnemies[(size_t)i];
+        if (!enemy.Active || enemy.Phase == EnemyPhase::Windup)
+            continue;
+        const float dist = Length2(enemy.X - mPlayer.X, enemy.Z - mPlayer.Z);
+        if (dist > bestDist)
+        {
+            bestDist = dist;
+            best = i;
+        }
+    }
+    if (best >= 0)
+        NotifyGuardRemoved(mEnemies[(size_t)best].GuardPylonIndex);
+    return best;
+}
+
+int SurvivalGame::AcquireZombieSlotForGuard()
+{
+    const int freeSlot = FirstFreeZombieSlot();
+    if (freeSlot >= 0)
+        return freeSlot;
+
+    int best = -1;
+    float bestDist = 22.0f;
+    for (int i = 0; i < MaxZombies; ++i)
+    {
+        const Zombie& zombie = mZombies[(size_t)i];
+        if (!zombie.Active)
+            continue;
+        const float dist = Length2(zombie.X - mPlayer.X, zombie.Z - mPlayer.Z);
+        if (dist > bestDist)
+        {
+            bestDist = dist;
+            best = i;
+        }
+    }
+    if (best >= 0)
+        NotifyGuardRemoved(mZombies[(size_t)best].GuardPylonIndex);
+    return best;
+}
+
+void SurvivalGame::NotifyGuardRemoved(int pylonIndex)
+{
+    if (pylonIndex < 0 || pylonIndex >= MaxPylons)
+        return;
+    Pylon& pylon = mPylons[(size_t)pylonIndex];
+    if (pylon.GuardAlive > 0)
+        --pylon.GuardAlive;
+}
+
+void SurvivalGame::NotifyGuardKilled(int pylonIndex, float x, float z)
+{
+    if (pylonIndex < 0 || pylonIndex >= MaxPylons)
+        return;
+    Pylon& pylon = mPylons[(size_t)pylonIndex];
+    if (pylon.GuardAlive > 0)
+        --pylon.GuardAlive;
+    ++pylon.GuardKilled;
+    if (!pylon.GuardCleared && pylon.GuardSpawned > 0 &&
+        pylon.GuardAlive == 0 && pylon.GuardKilled >= pylon.GuardSpawned)
+    {
+        // Clear bonus: extra shards and score at the last guard's position.
+        pylon.GuardCleared = true;
+        DropShards(x, z, GuardClearShards);
+        AddScore(ScoreGuardWaveCleared);
+        PushEvent(EventType::GuardWaveCleared, pylonIndex, x, z);
+    }
+}
+
 void SurvivalGame::UpdatePylons(float dt)
 {
     for (int i = 0; i < mActivePylonCount; ++i)
@@ -3613,6 +4436,8 @@ void SurvivalGame::UpdatePylons(float dt)
             continue;
 
         pylon.HitFlash = std::max(0.0f, pylon.HitFlash - dt);
+        if (pylon.ResonanceTimer > 0.0f)
+            pylon.ResonanceTimer = std::max(0.0f, pylon.ResonanceTimer - dt);
 
         if (!pylon.Alive)
             continue;
@@ -3621,6 +4446,7 @@ void SurvivalGame::UpdatePylons(float dt)
         {
             pylon.Alive = false;
             pylon.Health = 0;
+            pylon.ResonanceTimer = 0.0f;
             ++mDestroyedPylonCount;
             AddScore(ScorePylonDestroyed);
             AddSoul(SoulPerPylon);
@@ -3648,21 +4474,90 @@ void SurvivalGame::UpdatePylons(float dt)
             continue;
 
         pylon.GuardTriggered = true;
+        const int pylonIndex = i;
 
-        const Difficulty difficulty = DifficultyAt(mSurvivalTime);
-        int spawnedZombies = 0;
-        while (spawnedZombies < difficulty.GuardWaveZombies)
+        auto spawnGuardSkull = [&](float minRadius, float maxRadius,
+                                   bool quickVolley) -> bool
         {
-            const int slot = FirstFreeZombieSlot();
+            const int slot = AcquireSkullSlotForGuard();
             if (slot < 0)
-                break;
-            ActivateZombieNear(slot, pylon.X, pylon.Z, 6.0f, 9.0f);
-            ++spawnedZombies;
+                return false;
+            ActivateEnemyNear(slot, pylon.X, pylon.Z, minRadius, maxRadius);
+            Enemy& enemy = mEnemies[(size_t)slot];
+            if (!enemy.Active)
+                return false;
+            if (quickVolley)
+            {
+                // BoneVolley skulls deploy ready to fire a fast opening volley.
+                enemy.Phase = EnemyPhase::Reposition;
+                enemy.SpawnTimer = 1.5f;
+                enemy.PhaseTimer = 0.0f;
+                enemy.AttackCooldown = 0.6f;
+            }
+            enemy.GuardPylonIndex = (int8_t)pylonIndex;
+            ++pylon.GuardSpawned;
+            ++pylon.GuardAlive;
+            return true;
+        };
+
+        auto spawnGuardZombie = [&](float minRadius, float maxRadius) -> bool
+        {
+            const int slot = AcquireZombieSlotForGuard();
+            if (slot < 0)
+                return false;
+            ActivateZombieNear(slot, pylon.X, pylon.Z, minRadius, maxRadius);
+            Zombie& zombie = mZombies[(size_t)slot];
+            if (!zombie.Active)
+                return false;
+            zombie.GuardPylonIndex = (int8_t)pylonIndex;
+            ++pylon.GuardSpawned;
+            ++pylon.GuardAlive;
+            return true;
+        };
+
+        auto placeGuardHex = [&](float hx, float hz)
+        {
+            const int hexSlot = FirstFreeHexSlot();
+            if (hexSlot < 0)
+                return;
+            HexZone& hex = mHexes[(size_t)hexSlot];
+            hex = {};
+            hex.Active = true;
+            hex.X = hx;
+            hex.Z = hz;
+            ClampToWorld(hex.X, hex.Z, WorldRadius - 2.0f);
+            PushEvent(EventType::HexSpawned, -1, hex.X, hex.Z);
+        };
+
+        switch (pylon.Archetype)
+        {
+        case PylonArchetype::BoneVolley:
+            // Two fast-firing skulls at 7-10 m; standard/nightmare adds a risen.
+            spawnGuardSkull(7.0f, 10.0f, true);
+            spawnGuardSkull(7.0f, 10.0f, true);
+            if (mPreset != DifficultyPreset::Relaxed)
+                spawnGuardZombie(6.0f, 9.0f);
+            break;
+
+        case PylonArchetype::RisenPack:
+        {
+            const int zombieCount =
+                (mPreset == DifficultyPreset::Relaxed) ? 2 : 3;
+            for (int z = 0; z < zombieCount; ++z)
+                spawnGuardZombie(5.5f, 8.5f);
+            break;
         }
 
-        const int skullSlot = FirstFreeEnemySlot();
-        if (skullSlot >= 0)
-            ActivateEnemyNear(skullSlot, pylon.X, pylon.Z, 6.0f, 9.0f);
+        case PylonArchetype::HexWard:
+            // Cursed ground at the knight's predicted feet and under the pylon
+            // (reuses the hex pool) plus one risen and one skull.
+            placeGuardHex(mPlayer.X + mPlayer.VelX * 0.35f,
+                          mPlayer.Z + mPlayer.VelZ * 0.35f);
+            placeGuardHex(pylon.X, pylon.Z);
+            spawnGuardZombie(6.0f, 9.0f);
+            spawnGuardSkull(6.0f, 9.0f, false);
+            break;
+        }
 
         PushEvent(EventType::GuardTriggered, i, pylon.X, pylon.Z);
     }
@@ -3673,12 +4568,15 @@ void SurvivalGame::KillSkull(int index, float x, float z)
     if (index < 0 || index >= MaxEnemies)
         return;
 
+    const int guardPylon = mEnemies[(size_t)index].GuardPylonIndex;
     mEnemies[(size_t)index] = {};
     ++mKillCount;
     AddScore(ScoreSkullKill);
     AddSoul(SoulPerSkullKill);
     DropShards(x, z, ShardsPerSkull);
     PushEvent(EventType::EnemyKilled, index, x, z);
+    if (guardPylon >= 0)
+        NotifyGuardKilled(guardPylon, x, z);
 
     const Difficulty difficulty = DifficultyAt(mSurvivalTime);
     mReinforceTimer = std::max(mReinforceTimer, difficulty.ReinforceDelay);
@@ -3690,6 +4588,7 @@ void SurvivalGame::KillZombie(int index, float x, float z)
         return;
 
     Zombie& zombie = mZombies[(size_t)index];
+    const int guardPylon = zombie.GuardPylonIndex;
     zombie.Active = false;
     zombie.Health = 0;
     ++mKillCount;
@@ -3697,6 +4596,8 @@ void SurvivalGame::KillZombie(int index, float x, float z)
     AddSoul(SoulPerZombieKill);
     DropShards(x, z, ShardsPerZombie);
     PushEvent(EventType::ZombieKilled, index, x, z);
+    if (guardPylon >= 0)
+        NotifyGuardKilled(guardPylon, x, z);
 
     const Difficulty difficulty = DifficultyAt(mSurvivalTime);
     mReinforceTimer = std::max(mReinforceTimer, difficulty.ReinforceDelay);
@@ -3708,6 +4609,7 @@ void SurvivalGame::KillWarden(int index, float x, float z)
         return;
 
     Warden& warden = mWardens[(size_t)index];
+    const int guardPylon = warden.GuardPylonIndex;
     warden.Active = false;
     warden.Health = 0;
     ++mKillCount;
@@ -3715,6 +4617,8 @@ void SurvivalGame::KillWarden(int index, float x, float z)
     AddSoul(SoulPerWardenKill);
     DropShards(x, z, ShardsPerWarden);
     PushEvent(EventType::WardenKilled, index, x, z);
+    if (guardPylon >= 0)
+        NotifyGuardKilled(guardPylon, x, z);
 
     const Difficulty difficulty = DifficultyAt(mSurvivalTime);
     mEliteReinforceTimer = std::max(mEliteReinforceTimer, difficulty.ReinforceDelay);
@@ -3726,6 +4630,7 @@ void SurvivalGame::KillLich(int index, float x, float z)
         return;
 
     Lich& lich = mLiches[(size_t)index];
+    const int guardPylon = lich.GuardPylonIndex;
     lich.Active = false;
     lich.Health = 0;
     ++mKillCount;
@@ -3733,6 +4638,8 @@ void SurvivalGame::KillLich(int index, float x, float z)
     AddSoul(SoulPerLichKill);
     DropShards(x, z, ShardsPerLich);
     PushEvent(EventType::LichKilled, index, x, z);
+    if (guardPylon >= 0)
+        NotifyGuardKilled(guardPylon, x, z);
 
     const Difficulty difficulty = DifficultyAt(mSurvivalTime);
     mEliteReinforceTimer = std::max(mEliteReinforceTimer, difficulty.ReinforceDelay);
@@ -3750,6 +4657,7 @@ void SurvivalGame::ApplyPlayerHit()
     mInvulnerableTimer = InvulnerableTime;
     mHitFlash = 0.35f;
     mAttackSilence = 1.2f;
+    mBufferedMelee = false;
 
     PushEvent(EventType::PlayerHit);
     CancelPendingAttacks();
@@ -4367,6 +5275,10 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
                     }
                 }
             }
+            // One core card per shop is enforced by TryBuyUpgrade; spare
+            // shards patch health when the bot is hurt.
+            if (mHealth < mMaxHealth && mShards >= ShopMendCost)
+                TryMendInShop();
             ContinueShopping();
             mEventCount = 0;
             continue;
@@ -4406,6 +5318,18 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
         HashValue(stats.StateHash, mPlayer.Blocking);
         HashFloat(stats.StateHash, mPlayer.BlockCooldown);
         HashFloat(stats.StateHash, mPlayer.SoulMeter);
+        HashFloat(stats.StateHash, mPlayer.AttackYaw);
+        HashValue(stats.StateHash, (int)mMeleePhase);
+        HashFloat(stats.StateHash, mMeleePhaseTimer);
+        HashValue(stats.StateHash, mBufferedMelee);
+        HashFloat(stats.StateHash, mParryGraceTimer);
+        HashFloat(stats.StateHash, mRiposteTimer);
+        HashValue(stats.StateHash, mMeleeRiposteActive);
+        HashValue(stats.StateHash, mVeilConduitDashUsed);
+        HashValue(stats.StateHash, mShopCoreBought);
+        HashValue(stats.StateHash, mShopRerollCount);
+        HashValue(stats.StateHash, mShopMendUsed);
+        HashValue(stats.StateHash, mShopChosenSlot);
         HashValue(stats.StateHash, mActiveEnemyCount);
         HashValue(stats.StateHash, mActiveZombieCount);
         HashValue(stats.StateHash, mActiveWardenCount);
@@ -4435,6 +5359,7 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
             HashFloat(stats.StateHash, enemy.Z);
             HashValue(stats.StateHash, enemy.Health);
             HashValue(stats.StateHash, (int)enemy.Phase);
+            HashValue(stats.StateHash, enemy.GuardPylonIndex);
         }
 
         for (int i = 0; i < MaxZombies; ++i)
@@ -4445,6 +5370,7 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
             HashFloat(stats.StateHash, zombie.Z);
             HashValue(stats.StateHash, zombie.Health);
             HashValue(stats.StateHash, (int)zombie.Phase);
+            HashValue(stats.StateHash, zombie.GuardPylonIndex);
         }
 
         for (int i = 0; i < MaxWardens; ++i)
@@ -4455,6 +5381,7 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
             HashFloat(stats.StateHash, warden.Z);
             HashValue(stats.StateHash, warden.Health);
             HashValue(stats.StateHash, (int)warden.Phase);
+            HashValue(stats.StateHash, warden.GuardPylonIndex);
         }
 
         for (int i = 0; i < MaxLiches; ++i)
@@ -4465,6 +5392,7 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
             HashFloat(stats.StateHash, lich.Z);
             HashValue(stats.StateHash, lich.Health);
             HashValue(stats.StateHash, (int)lich.Phase);
+            HashValue(stats.StateHash, lich.GuardPylonIndex);
         }
 
         for (int i = 0; i < MaxHexes; ++i)
@@ -4508,6 +5436,13 @@ SurvivalGame::SimStats SurvivalGame::RunHeadless(float seconds, float fixedDt,
             HashValue(stats.StateHash, pylon.InUse);
             HashValue(stats.StateHash, pylon.Alive);
             HashValue(stats.StateHash, pylon.Health);
+            HashFloat(stats.StateHash, pylon.ResonanceTimer);
+            HashValue(stats.StateHash, (int)pylon.Archetype);
+            HashValue(stats.StateHash, pylon.GuardTriggered);
+            HashValue(stats.StateHash, pylon.GuardSpawned);
+            HashValue(stats.StateHash, pylon.GuardKilled);
+            HashValue(stats.StateHash, pylon.GuardAlive);
+            HashValue(stats.StateHash, pylon.GuardCleared);
         }
 
         if (mState == RunState::GameOver || mState == RunState::Victory)

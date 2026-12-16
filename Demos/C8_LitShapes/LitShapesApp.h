@@ -482,4 +482,6 @@ private:
     bool mDigit1WasDown = false;
     bool mDigit2WasDown = false;
     bool mDigit3WasDown = false;
+    bool mDigit4WasDown = false;
+    bool mDigit5WasDown = false;
 };

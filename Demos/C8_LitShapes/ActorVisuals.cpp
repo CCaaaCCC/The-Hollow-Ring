@@ -276,7 +276,8 @@ void LitShapesApp::UpdateWardenVisuals(float dt)
         telegraph->Visible = warning;
         if (warning)
         {
-            constexpr float length = 13.0f;
+            // Matches the real 14.4 m warden charge travel (16 m/s * 0.9 s).
+            constexpr float length = 14.5f;
             const float dirX = warden.ChargeDirX;
             const float dirZ = warden.ChargeDirZ;
             const float yaw = std::atan2(dirX, dirZ);
@@ -496,7 +497,8 @@ void LitShapesApp::UpdateBossVisuals(float dt)
     mBossTelegraph->Visible = chargeWarn;
     if (chargeWarn)
     {
-        constexpr float length = 12.0f;
+        // Matches the real 12.75 m boss charge travel (15 m/s * 0.85 s).
+        constexpr float length = 12.8f;
         const float dirX = boss.ChargeDirX;
         const float dirZ = boss.ChargeDirZ;
         const float yaw = std::atan2(dirX, dirZ);
@@ -512,13 +514,30 @@ void LitShapesApp::UpdateBossVisuals(float dt)
             : Clampf(boss.StateTimer / SurvivalGame::BossChargeWindup, 0.0f, 1.0f);
     }
 
-    if (mBossNovaTimer > 0.0f)
+    if (active && boss.State == SurvivalGame::BossState::NovaWindup)
+    {
+        // Ground warning disc at the true 14 m damage diameter; FxParams.z
+        // fills over the 1.2 s charge and the ring brightens with it.
+        const float progress = Clampf(
+            boss.StateTimer / SurvivalGame::BossNovaWindup, 0.0f, 1.0f);
+        mBossNovaRing->Visible = true;
+        mBossNovaRing->FxType = 3; // FX_TELEGRAPH
+        StoreWorld(mBossNovaRing,
+                   XMMatrixScaling(SurvivalGame::BossNovaRadius * 2.0f,
+                                   SurvivalGame::BossNovaRadius * 2.0f, 1.0f) *
+                   XMMatrixRotationX(XM_PIDIV2) *
+                   XMMatrixTranslation(boss.X, 0.045f, boss.Z));
+        mBossNovaRing->FxParams.x = 1.0f + 1.1f * progress;
+        mBossNovaRing->FxParams.z = progress;
+    }
+    else if (mBossNovaTimer > 0.0f)
     {
         mBossNovaTimer = std::max(0.0f, mBossNovaTimer - dt);
         const float progress = Clampf(1.0f - mBossNovaTimer / 0.80f, 0.0f, 1.0f);
         const float radius = 2.0f +
             progress * (SurvivalGame::BossNovaRadius - 2.0f);
         mBossNovaRing->Visible = true;
+        mBossNovaRing->FxType = 10; // FX_NOVA
         StoreWorld(mBossNovaRing,
                    XMMatrixScaling(radius * 2.0f, radius * 2.0f, 1.0f) *
                    XMMatrixRotationX(XM_PIDIV2) *
@@ -621,7 +640,8 @@ void LitShapesApp::UpdateBossVisuals(float dt)
     const float bob = 0.05f * std::sin(mVisualTime * 1.8f);
     const float lean = boss.State == SurvivalGame::BossState::Charge ? 0.30f
                       : (boss.State == SurvivalGame::BossState::ChargeWindup ? 0.16f
-                      : (boss.State == SurvivalGame::BossState::NovaWindup ? -0.10f : 0.04f));
+                      : (boss.State == SurvivalGame::BossState::NovaWindup ? -0.10f
+                      : (boss.State == SurvivalGame::BossState::WallStagger ? 0.44f : 0.04f)));
 
     const XMMATRIX root =
         XMMatrixRotationX(lean) *
@@ -631,12 +651,22 @@ void LitShapesApp::UpdateBossVisuals(float dt)
     Material* core = boss.Phase >= 3 ? mMaterials["bossCore3"].get()
                     : (boss.Phase == 2 ? mMaterials["bossCore2"].get()
                                        : mMaterials["bossCore1"].get());
+    const float corePulse = boss.State == SurvivalGame::BossState::WallStagger
+        ? 1.9f + 2.4f * (0.5f + 0.5f * std::sin(mVisualTime * 30.0f))
+        : 1.9f;
     for (RenderItem* part : mBossCoreParts)
+    {
         part->Mat = core;
+        part->FxParams.x = corePulse;
+    }
 
     placeBody(root);
 
     const float flash = boss.HitFlash > 0.0f ? boss.HitFlash / 0.15f : 0.0f;
+    // During a wall stagger the core flickers rapidly to advertise the opening.
+    const float staggerFlicker = boss.State == SurvivalGame::BossState::WallStagger
+        ? 1.8f * (0.5f + 0.5f * std::sin(mVisualTime * 30.0f))
+        : 0.0f;
     const float novaGlow = boss.State == SurvivalGame::BossState::NovaWindup ? 2.5f : 0.0f;
     for (int e = 0; e < 2; ++e)
     {
@@ -648,7 +678,7 @@ void LitShapesApp::UpdateBossVisuals(float dt)
         eye->Mat = core;
         eye->Visible = true;
         StoreWorld(eye, eyeWorld);
-        eye->FxParams.x = 2.5f + novaGlow + 6.0f * flash;
+        eye->FxParams.x = 2.5f + novaGlow + staggerFlicker + 6.0f * flash;
     }
 }
 
@@ -805,16 +835,26 @@ void LitShapesApp::UpdatePylonVisuals()
             : 0.0f;
         const float guardFlash = Clampf(mPylonFlash[i] / 1.2f, 0.0f, 1.0f);
 
+        // Resonant pylon: the crystal pulses at 14 Hz and grows; the ground
+        // ring doubles in brightness to call for the follow-up blade.
+        const bool resonant = pylon.ResonanceTimer > 0.0f;
+        const float resonancePulse = resonant
+            ? (0.5f + 0.5f * std::sin(mVisualTime * 2.0f * Pi * 14.0f))
+            : 0.0f;
         const float crystalPulse = 0.9f + 1.4f * healthRatio +
-                                   2.2f * hitFlash + 1.6f * guardFlash;
+                                   2.2f * hitFlash + 1.6f * guardFlash +
+                                   (resonant ? 2.0f + 2.2f * resonancePulse : 0.0f);
         actor.Crystal->FxParams.x = crystalPulse;
+        const float crystalScale = resonant ? (1.0f + 0.24f * resonancePulse) : 1.0f;
         StoreWorld(actor.Crystal,
-                   XMMatrixScaling(0.30f + 0.05f * hitFlash,
-                                   0.44f + 0.07f * hitFlash,
-                                   0.30f + 0.05f * hitFlash) *
+                   XMMatrixScaling((0.30f + 0.05f * hitFlash) * crystalScale,
+                                   (0.44f + 0.07f * hitFlash) * crystalScale,
+                                   (0.30f + 0.05f * hitFlash) * crystalScale) *
                    XMMatrixTranslation(pylon.X, 3.16f, pylon.Z));
 
-        actor.Ring->FxParams.x = 0.55f + 0.35f * hitFlash + 0.5f * guardFlash;
+        actor.Ring->FxParams.x = (0.55f + 0.35f * hitFlash + 0.5f * guardFlash) *
+                                 (resonant ? 2.0f : 1.0f) +
+                                 (resonant ? 0.5f * resonancePulse : 0.0f);
         actor.Ring->FxParams.z = healthRatio;
         StoreWorld(actor.Ring,
                    XMMatrixScaling(5.4f, 5.4f, 1.0f) *
@@ -836,11 +876,14 @@ void LitShapesApp::UpdateSlashVisual()
     const SurvivalGame::Player& player = mGame.GetPlayer();
     const float progress = Clampf(
         1.0f - (mSwingTimer - 0.12f) / (PlayerSwingDuration - 0.12f), 0.0f, 1.0f);
+    // WIDE ARC upgrades grow the visible slash arc with the true hit fan.
+    const float slashScale = 5.0f *
+        (mGame.GetMeleeRange() / SurvivalGame::MeleeRange);
 
     StoreWorld(mSlashArc,
-               XMMatrixScaling(5.0f, 5.0f, 1.0f) *
+               XMMatrixScaling(slashScale, slashScale, 1.0f) *
                XMMatrixRotationX(XM_PIDIV2) *
-               XMMatrixRotationY(player.Yaw) *
+               XMMatrixRotationY(player.AttackYaw) *
                XMMatrixTranslation(player.X, 0.040f, player.Z));
     mSlashArc->FxParams.x = 1.5f * (1.0f - 0.35f * progress);
     mSlashArc->FxParams.z = progress;

@@ -100,10 +100,22 @@ public:
         ChargeWindup,
         Charge,
         NovaWindup,
+        Recover,
+        WallStagger
+    };
+
+    // Three-stage melee swing: windup (no damage), active sweep (fan hits
+    // each target once) and recover (short yaw lock tail).
+    enum class MeleePhase
+    {
+        Idle,
+        Windup,
+        Active,
         Recover
     };
 
-    // Pylon shop upgrades; levels are per run.
+    // Pylon shop upgrades; levels are per run. Stat cards cap at Lv 3 and the
+    // three behavior signets are single-level (Lv 1).
     enum class UpgradeKind
     {
         Blade,
@@ -113,6 +125,9 @@ public:
         Vitality,
         Soul,
         Guard,
+        Riposte,
+        VolatileReturn,
+        VeilConduit,
         Count
     };
 
@@ -170,7 +185,19 @@ public:
         BossPhaseChanged,
         BossAttack,
         BossNova,
-        BossDefeated
+        BossDefeated,
+        BossStaggered,
+        PylonResonated,
+        PylonResonanceBurst,
+        GuardWaveCleared
+    };
+
+    // Seed-assigned pylon guard archetypes (G4).
+    enum class PylonArchetype : uint8_t
+    {
+        BoneVolley = 0,
+        RisenPack = 1,
+        HexWard = 2
     };
 
     struct Event
@@ -192,6 +219,8 @@ public:
         float VelX = 0.0f;
         float VelZ = 0.0f;
         float Yaw = 0.0f;
+        // World facing locked at swing start; the slash arc and hit fan use it.
+        float AttackYaw = 0.0f;
         float DashTime = 0.0f;
         float DashCooldown = 0.0f;
         float DashDirX = 0.0f;
@@ -219,6 +248,8 @@ public:
         int Health = 2;
         float HitFlash = 0.0f;
         ZombiePhase Phase = ZombiePhase::Spawning;
+        // Pylon guard wave membership (-1 = ambient enemy).
+        int8_t GuardPylonIndex = -1;
     };
 
     struct Enemy
@@ -243,6 +274,7 @@ public:
         int Health = 1;
         float HitFlash = 0.0f;
         EnemyPhase Phase = EnemyPhase::Reposition;
+        int8_t GuardPylonIndex = -1;
     };
 
     // Charging melee elite: stalks, telegraphs a line, then dashes straight.
@@ -264,6 +296,7 @@ public:
         float HitFlash = 0.0f;
         int Health = 4;
         WardenPhase Phase = WardenPhase::Spawning;
+        int8_t GuardPylonIndex = -1;
     };
 
     // Floating caster: keeps its distance, drops cursed ground and lobs a
@@ -284,6 +317,7 @@ public:
         float HitFlash = 0.0f;
         int Health = 3;
         LichPhase Phase = LichPhase::Spawning;
+        int8_t GuardPylonIndex = -1;
     };
 
     // Cursed circle on the ground: 1.4 s warning, then 4 s of slow.
@@ -391,6 +425,14 @@ public:
         int MaxHealth = 1;
         bool GuardTriggered = false;
         float HitFlash = 0.0f;
+        // Armed by a nearby perfect parry; the next melee hit bursts it.
+        float ResonanceTimer = 0.0f;
+        PylonArchetype Archetype = PylonArchetype::BoneVolley;
+        // Guard wave bookkeeping for the clear bonus.
+        int GuardSpawned = 0;
+        int GuardKilled = 0;
+        int GuardAlive = 0;
+        bool GuardCleared = false;
     };
 
     struct Difficulty
@@ -479,11 +521,20 @@ public:
     static constexpr float ZombieHitCooldown = 2.4f;
     static constexpr float ZombieKnockback = 7.0f;
 
-    // Melee: a 110-degree fan in front of the knight's movement facing.
+    // Melee: a 110-degree fan in front of the locked attack facing.
     static constexpr float MeleeRange = 2.35f;
     static constexpr float MeleeArcCos = 0.573576436f; // cos(55 degrees)
     static constexpr float MeleeCooldownTime = 0.45f;
     static constexpr float MeleeKnockback = 4.5f;
+    // Timings aligned to the 0.40 s Attack clip; windup + active + recover
+    // sum to the unchanged 0.45 s cooldown.
+    static constexpr float MeleeWindupTime = 0.07f;
+    static constexpr float MeleeActiveTime = 0.09f;
+    static constexpr float MeleeBufferWindow = 0.14f;
+    static constexpr float MeleeRecoverTime =
+        MeleeCooldownTime - MeleeWindupTime - MeleeActiveTime;
+    // Yaw stays locked through the first 0.14 s of recovery (0.30 s total).
+    static constexpr float MeleeYawLockRecover = 0.14f;
 
     // Soul bolt: camera-aimed, fixed pool, blocked by props and pylons.
     static constexpr float BoltSpeed = 20.0f;
@@ -498,6 +549,9 @@ public:
     static constexpr float BlockCooldownTime = 0.9f;
     static constexpr float PerfectBlockWindow = 0.18f;
     static constexpr float ReflectedSpeedScale = 1.3f;
+    // Brief chain-shot protection after a parry (no hurt, no extra soul).
+    static constexpr float ParryGraceNormal = 0.18f;
+    static constexpr float ParryGracePerfect = 0.25f;
 
     // Soul meter: kills and perfect parries fill it; a full meter casts a nova.
     static constexpr float SoulMax = 1.0f;
@@ -513,6 +567,11 @@ public:
 
     static constexpr float PylonRadius = 1.1f;
     static constexpr float PylonGuardRadius = 11.0f;
+    // Perfect parry resonance: soften a nearby pylon and mark it for a burst.
+    static constexpr float PylonResonanceRadius = 12.0f;
+    static constexpr float PylonResonanceDuration = 4.5f;
+    static constexpr float PylonResonanceShockRadius = 3.8f;
+    static constexpr float PylonResonanceKnockback = 8.5f;
 
     // Warden: stalk until close, telegraph for 0.7 s, dash 16 m/s for 0.9 s.
     static constexpr float WardenSpawnTime = 0.8f;
@@ -541,6 +600,8 @@ public:
     static constexpr float HexActiveTime = 4.0f;
     static constexpr float HexRadius = 3.2f;
     static constexpr float HexSlowScale = 0.55f;
+    // Cursed ground also bogs chasing zombies and stalking wardens.
+    static constexpr float HexEnemySlowScale = 0.65f;
 
     // Soul shards: kills drop a few, the knight vacuums them in.
     static constexpr float PickupCollectRadius = 1.4f;
@@ -555,6 +616,23 @@ public:
     // Shop prices: base + step per level already owned.
     static constexpr int UpgradeBaseCost = 3;
     static constexpr int UpgradeCostStep = 2;
+    static constexpr int UpgradeMaxStatLevel = 3;
+    static constexpr int UpgradeMaxSignetLevel = 1;
+    static constexpr int SignetCost = 4;
+    // Spare-shard sinks that do not use the single core-card slot.
+    static constexpr int ShopRerollBaseCost = 2;
+    static constexpr int ShopMendCost = 4;
+
+    // Riposte Seal: reads the next swing after a perfect parry.
+    static constexpr float RiposteDuration = 4.0f;
+    static constexpr float RiposteRangeScale = 1.35f;
+    static constexpr float RiposteKnockbackScale = 1.8f;
+    // Volatile Return: reflected fireballs detonate on impact.
+    static constexpr float VolatileReturnRadius = 2.6f;
+    // Veil Conduit: dashing through fire converts it into resources.
+    static constexpr float VeilConduitSoulGain = 0.22f;
+    static constexpr float VeilConduitBoltRefund = 0.35f;
+    static constexpr float VeilConduitDashRefund = 0.25f;
 
     // Final boss (M7).
     static constexpr float BossRadius = 1.7f;
@@ -562,10 +640,11 @@ public:
     static constexpr float BossIntroTime = 1.5f;
     static constexpr float BossChargeWindup = 0.65f;
     static constexpr float BossChargeSpeed = 15.0f;
-    static constexpr float BossChargeTime = 0.7f;
+    static constexpr float BossChargeTime = 0.85f;
     static constexpr float BossNovaWindup = 1.2f;
     static constexpr float BossNovaRadius = 7.0f;
     static constexpr float BossRecoverTime = 1.0f;
+    static constexpr float BossWallRecoverTime = 2.2f;
     static constexpr int ScoreBossKill = 2000;
 
     static constexpr int ScoreZombieKill = 50;
@@ -574,6 +653,8 @@ public:
     static constexpr int ScoreLichKill = 100;
     static constexpr int ScorePylonDestroyed = 500;
     static constexpr int ScoreVictoryBonus = 1000;
+    static constexpr int ScoreGuardWaveCleared = 150;
+    static constexpr int GuardClearShards = 2;
 
     // Headless regression output. StateHash is an FNV-1a digest of every
     // active entity so identical seeds + identical inputs reproduce it.
@@ -636,10 +717,30 @@ public:
     // so charge/curse behaviour can be asserted without waiting for a tier.
     void SpawnTestWarden(float x, float z);
     void SpawnTestLich(float x, float z);
+    void SpawnTestZombie(float x, float z);
+    void SpawnTestHex(float x, float z, float age);
+
+    // Headless test hook: starts a telegraphed boss charge in the given
+    // world XZ direction so wall stagger can be asserted deterministically.
+    void StartTestBossCharge(float dirX, float dirZ);
 
     // Headless test hook: routes damage through the boss death path so phase
     // transitions and boss victory can be asserted without a full duel.
     void DamageTestBoss(int amount);
+
+    // Headless test hook: damages or breaks a pylon without requiring a full
+    // melee sequence (shop/boss setup for focused tests).
+    void DamageTestPylon(int index, int amount);
+
+    // Headless test hooks for shop state and signet verification.
+    void GrantTestUpgrade(UpgradeKind kind);
+    void AddTestShards(int amount);
+    void SetTestHealth(int health);
+
+    // Headless test hooks for guard archetypes, pool conscription and waves.
+    void SetTestPylonArchetype(int index, PylonArchetype archetype);
+    void SpawnTestSkull(float x, float z);
+    void DamageTestEnemy(int index, int amount);
 
     void SetDifficultyPreset(DifficultyPreset preset) { mPreset = preset; }
     DifficultyPreset GetDifficultyPreset() const { return mPreset; }
@@ -685,6 +786,7 @@ public:
 
     const HexZone& GetHex(int index) const { return mHexes[(size_t)index]; }
     bool IsSlowedByHex() const { return mHexSlow < 1.0f; }
+    bool IsInActiveHex(float x, float z) const;
 
     const Pickup& GetPickup(int index) const { return mPickups[(size_t)index]; }
 
@@ -696,12 +798,12 @@ public:
     int GetShards() const { return mShards; }
     int GetMaxHealth() const { return mMaxHealth; }
 
-    // Pylon shop: offers are frozen while Choosing; buying applies immediately
-    // and can be repeated until shards run out.
+    // Pylon shop: one core card per shop; reroll/mend are separate sinks.
     int GetUpgradeLevel(UpgradeKind kind) const
     {
         return mUpgradeLevels[(int)kind];
     }
+    static int GetUpgradeMaxLevel(UpgradeKind kind);
     int GetUpgradeCost(int slot) const;
     const UpgradeOffer& GetUpgradeOffer(int slot) const
     {
@@ -709,6 +811,21 @@ public:
     }
     bool TryBuyUpgrade(int slot);
     void ContinueShopping();
+
+    bool IsShopCoreBought() const { return mShopCoreBought; }
+    int GetShopChosenSlot() const { return mShopChosenSlot; }
+    int GetShopRerollCount() const { return mShopRerollCount; }
+    int GetShopRerollCost() const
+    {
+        return ShopRerollBaseCost + mShopRerollCount;
+    }
+    bool CanRerollShop() const;
+    bool TryRerollShop();
+    bool IsShopMendUsed() const { return mShopMendUsed; }
+    bool CanMendInShop() const;
+    bool TryMendInShop();
+
+    float GetRiposteRemaining() const { return mRiposteTimer; }
 
     static const char* UpgradeName(UpgradeKind kind);
     static const char* UpgradeDescription(UpgradeKind kind);
@@ -732,7 +849,11 @@ public:
 
     int GetKillCount() const { return mKillCount; }
     float GetMeleeCooldown01() const;
+    float GetMeleeCooldownRemaining() const { return mMeleeCooldown; }
+    float GetMeleeRange() const { return MeleeRangeValue(); }
+    MeleePhase GetMeleePhase() const { return mMeleePhase; }
     float GetBoltCooldown01() const;
+    float GetBoltCooldownRemaining() const { return mBoltCooldown; }
 
     bool IsDashing() const { return mPlayer.DashTime > 0.0f; }
     bool IsBlocking() const { return mPlayer.Blocking; }
@@ -771,7 +892,24 @@ private:
                             float minRadius, float maxRadius);
     void ResetEnemyForSpawn(int index, float x, float z, bool spawning);
     void ResetZombieForSpawn(int index, float x, float z);
-    void UpdatePlayer(float dt, float inputX, float inputZ);
+    void UpdatePlayer(float dt, float inputX, float inputZ,
+                      float aimX, float aimZ);
+    void UpdateMelee(float dt);
+    void PerformMeleeSweep();
+    void TriggerPylonResonanceForPerfectBlock();
+    void TriggerPylonResonanceBurst(float px, float pz);
+    void DealUpgradeOffers(const UpgradeKind* avoidKinds, int avoidCount);
+    int CountUpgradeableKinds() const;
+    void AssignPylonArchetypes();
+    int AcquireSkullSlotForGuard();
+    int AcquireZombieSlotForGuard();
+    void NotifyGuardKilled(int pylonIndex, float x, float z);
+    void NotifyGuardRemoved(int pylonIndex);
+    bool HasUpgrade(UpgradeKind kind) const
+    {
+        return mUpgradeLevels[(int)kind] > 0;
+    }
+    void ApplyVolatileReturnBlast(float x, float z);
     void UpdateEnemies(float dt);
     void UpdateZombies(float dt);
     void UpdateWardens(float dt);
@@ -790,7 +928,8 @@ private:
     void ClampToWorld(float& x, float& z, float radius) const;
 
     bool TryDash(float dirX, float dirZ);
-    bool TryMelee();
+    bool TryMelee(float aimX, float aimZ);
+    void CancelMelee();
     bool TryFireBolt(float aimX, float aimZ);
     bool TryUltimate();
     void AddSoul(float amount);
@@ -896,6 +1035,28 @@ private:
     float mAttackSilence = 0.0f;
     float mMeleeCooldown = 0.0f;
     float mBoltCooldown = 0.0f;
+    MeleePhase mMeleePhase = MeleePhase::Idle;
+    float mMeleePhaseTimer = 0.0f;
+    bool mBufferedMelee = false;
+    // Per-swing hit masks keep multi-step active windows from double-hitting.
+    uint32_t mMeleeHitSkulls = 0;
+    uint32_t mMeleeHitZombies = 0;
+    uint32_t mMeleeHitWardens = 0;
+    uint32_t mMeleeHitLiches = 0;
+    uint32_t mMeleeHitPylons = 0;
+    bool mMeleeHitBoss = false;
+    bool mMeleeEmittedHit = false;
+    // Frontal shield chain-shot protection after a parry.
+    float mParryGraceTimer = 0.0f;
+    // G3 signet runtime state.
+    float mRiposteTimer = 0.0f;
+    bool mMeleeRiposteActive = false;
+    bool mVeilConduitDashUsed = false;
+    // G3 shop state (reset on every OpenShop / ContinueShopping).
+    bool mShopCoreBought = false;
+    int mShopRerollCount = 0;
+    bool mShopMendUsed = false;
+    int mShopChosenSlot = -1;
     // Edge-triggered inputs are latched until a fixed step consumes them.
     // The render loop can run above 120 Hz, where many frames execute no step.
     bool mPendingDash = false;

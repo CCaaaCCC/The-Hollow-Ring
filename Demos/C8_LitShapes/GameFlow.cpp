@@ -277,8 +277,11 @@ void LitShapesApp::PollHotkeys()
     const bool digit1Down = d3dUtil::IsKeyDown('1');
     const bool digit2Down = d3dUtil::IsKeyDown('2');
     const bool digit3Down = d3dUtil::IsKeyDown('3');
+    const bool digit4Down = d3dUtil::IsKeyDown('4');
+    const bool digit5Down = d3dUtil::IsKeyDown('5');
 
-    // Pylon shop hotkeys: 1/2/3 buy, Space/Enter continues.
+    // Pylon shop hotkeys: 1/2/3 buy one core card, 4 rerolls, 5 mends,
+    // Space/Enter continues.
     if (mGame.GetState() == SurvivalGame::RunState::Playing &&
         mGame.GetPhase() == SurvivalGame::GamePhase::Choosing)
     {
@@ -287,6 +290,10 @@ void LitShapesApp::PollHotkeys()
         if (digit2Down && !mDigit2WasDown && mGame.TryBuyUpgrade(1))
             mAudio.PlayBlock(0.0f);
         if (digit3Down && !mDigit3WasDown && mGame.TryBuyUpgrade(2))
+            mAudio.PlayBlock(0.0f);
+        if (digit4Down && !mDigit4WasDown && mGame.TryRerollShop())
+            mAudio.PlayBlock(0.0f);
+        if (digit5Down && !mDigit5WasDown && mGame.TryMendInShop())
             mAudio.PlayBlock(0.0f);
         if (spaceDown && !mSpaceWasDown)
         {
@@ -362,6 +369,8 @@ void LitShapesApp::PollHotkeys()
     mDigit1WasDown = digit1Down;
     mDigit2WasDown = digit2Down;
     mDigit3WasDown = digit3Down;
+    mDigit4WasDown = digit4Down;
+    mDigit5WasDown = digit5Down;
     mLeftWasDown = leftDown;
     mRightWasDown = rightDown;
     mMWasDown = mDown;
@@ -438,12 +447,14 @@ void LitShapesApp::ProcessGameEvents()
             AddCameraShake(0.45f, 0.30f);
             mAudio.PlayPlayerHit();
             mAudio.StopAllCharges();
+            mSwingTimer = 0.0f;
             TriggerPlayerAction("Hit");
             break;
 
         case SurvivalGame::EventType::DashStarted:
             mAudio.PlayDash();
             mFovKick = 6.0f;
+            mSwingTimer = 0.0f;
             break;
 
         case SurvivalGame::EventType::MeleeSwung:
@@ -584,6 +595,7 @@ void LitShapesApp::ProcessGameEvents()
             mScreenFlash = 0.40f;
             AddCameraShake(0.70f, 0.45f);
             mFovKick = 10.0f;
+            mSwingTimer = 0.0f;
             EmitBurst(event.X, event.Z, 28, mMaterials["soulTrail"].get(), 1.3f);
             mAudio.PlayUltimate();
             break;
@@ -769,6 +781,29 @@ void LitShapesApp::ProcessGameEvents()
             mScreenFlash = 0.70f;
             AddCameraShake(1.20f, 0.80f);
             mAudio.PlayBossRoar();
+            break;
+
+        case SurvivalGame::EventType::BossStaggered:
+            EmitBurst(event.X, event.Z, 22, mMaterials["enemyBone"].get(), 1.4f);
+            AddCameraShake(0.42f, 0.24f);
+            mAudio.PlayPylonHit(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::PylonResonated:
+            EmitBurst(event.X, event.Z, 16, mMaterials["eyeGlow"].get(), 3.1f);
+            mAudio.PlayPylonHit(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::PylonResonanceBurst:
+            EmitBurst(event.X, event.Z, 24, mMaterials["eyeGlow"].get(), 1.2f);
+            AddCameraShake(0.38f, 0.22f);
+            mAudio.PlayPerfectBlock(0.0f);
+            mAudio.PlayPylonHit(positionPan(event.X, event.Z));
+            break;
+
+        case SurvivalGame::EventType::GuardWaveCleared:
+            EmitBurst(event.X, event.Z, 18, mMaterials["eyeGlow"].get(), 1.0f);
+            mAudio.PlayPerfectBlock(0.0f);
             break;
         }
     }
