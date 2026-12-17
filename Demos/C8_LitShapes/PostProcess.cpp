@@ -281,14 +281,13 @@ void LitShapesApp::DrawShadowPass()
         GFX_ROOT_ARG_PASS_CBV, passCB->GetGPUVirtualAddress() + passStride);
 
     mCommandList->SetPipelineState(mPSOs["shadow_opaque"].Get());
-    DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque]);
+    DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque], true);
 
-    if (mUseSkinnedPlayer)
+    // S3: per-actor bone CBs are bound inside DrawRenderItems.
+    if (!mRitemLayer[(int)RenderLayer::Skinned].empty())
     {
         mCommandList->SetPipelineState(mPSOs["shadow_skinned"].Get());
-        mCommandList->SetGraphicsRootConstantBufferView(
-            GFX_ROOT_ARG_BONES_CBV, mPlayerBonesCB.GpuAddress());
-        DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Skinned]);
+        DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Skinned], true);
     }
 
     // Semi-transparent skulls still cast (they are opaque in the depth pass).

@@ -1,0 +1,77 @@
+{
+  "asset": "zombie",
+  "groups": [
+    {
+      "file": "zombie_00.txt",
+      "material": "skin",
+      "triangles": 1064,
+      "vertices": 1828
+    },
+    {
+      "file": "zombie_01.txt",
+      "material": "rag",
+      "triangles": 240,
+      "vertices": 504
+    },
+    {
+      "file": "zombie_02.txt",
+      "material": "dark",
+      "triangles": 36,
+      "vertices": 72
+    },
+    {
+      "file": "zombie_03.txt",
+      "material": "bone",
+      "triangles": 644,
+      "vertices": 1359
+    }
+  ],
+  "materials": {
+    "bone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.55,
+        0.52,
+        0.42
+      ],
+      "roughness": 0.8,
+      "surface": 15,
+      "tex": "bone_detail"
+    },
+    "dark": {
+      "emissive": 0.0,
+      "rgb": [
+        0.05,
+        0.05,
+        0.055
+      ],
+      "roughness": 1.0,
+      "surface": 0,
+      "tex": null
+    },
+    "rag": {
+      "emissive": 0.0,
+      "rgb": [
+        0.15,
+        0.135,
+        0.115
+      ],
+      "roughness": 0.96,
+      "surface": 16,
+      "tex": "cloth_detail"
+    },
+    "skin": {
+      "emissive": 0.0,
+      "rgb": [
+        0.35,
+        0.42,
+        0.3
+      ],
+      "roughness": 0.9,
+      "surface": 0,
+      "tex": "bone_detail"
+    }
+  },
+  "prefix": "zombie",
+  "skinned": false
+}

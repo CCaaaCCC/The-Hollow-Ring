@@ -17,6 +17,7 @@
 #define FX_NOVA        10
 #define FX_LINE        11
 #define FX_HEX         12
+#define FX_GROUND_GLOW 13
 
 struct VertexIn
 {
@@ -242,6 +243,20 @@ float4 PS(VertexOut pin) : SV_Target
             result.rgb = color * (outer * 1.1f + rune * 1.9f + fill * swirl) *
                          intensity * fade;
         }
+        result.a = 1.0f;
+    }
+    else if(effect == FX_GROUND_GLOW)
+    {
+        // S4: soft additive pool of light on the ground under a lantern or
+        // ritual pylon. gMiscFloat4.z selects the tint (0 warm, 1 cyan).
+        float2 p = pin.LocalPos.xy * 2.0f;
+        float r = length(p);
+        float core = saturate(1.0f - r);
+        float falloff = core * core;
+        float flicker = 0.88f + 0.12f * sin(time * 7.0f + seed * 6.2831f);
+        float3 tint = lerp(float3(1.0f, 0.58f, 0.22f), float3(0.35f, 0.85f, 1.0f),
+                           saturate(progress));
+        result.rgb = color * tint * falloff * intensity * flicker;
         result.a = 1.0f;
     }
     else // FX_TELEGRAPH

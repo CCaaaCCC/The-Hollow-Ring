@@ -17,6 +17,9 @@ struct VertexOut
     float3 PosW     : POSITION2;
     float3 NormalW  : NORMAL;
     float4 ShadowPosH : POSITION3;
+    // S1: pre-skinning local space for triplanar modulation textures.
+    float3 LocalPos : POSITION4;
+    float3 LocalNormal : NORMAL1;
 #if DRAW_INSTANCED
     nointerpolation uint MatIndex : MATINDEX;
     nointerpolation float Alpha    : ALPHA;
@@ -42,6 +45,10 @@ VertexOut VS(VertexIn vin
 
     float3 posL = vin.PosL;
     float3 normalL = vin.NormalL;
+    // S1: keep the unskinned local position/normal so the triplanar detail
+    // sticks to the surface instead of swimming with the animation.
+    vout.LocalPos = posL;
+    vout.LocalNormal = normalL;
 #if SKINNED
     float3 tangentU = float3(1.0f, 0.0f, 0.0f);
     ApplySkinning(vin.BoneWeights, vin.BoneIndices, posL, normalL, tangentU);
@@ -134,14 +141,19 @@ float4 PS(VertexOut pin) : SV_Target
     if(gMiscUint4.x == 10)
     {
         float2 p = pin.PosW.xz;
-        float2 cell = floor(p * 0.5f);
+        // S4: relax the tile seams (lower contrast + organic wobble) so the
+        // ground reads as old flagstones instead of a debug grid.
+        float2 warp = float2(Fbm3(float3(p * 0.11f, 3.0f)),
+                             Fbm3(float3(p * 0.11f, 7.0f))) - 0.5f;
+        float2 cellP = p * 0.5f + warp * 0.08f;
+        float2 cell = floor(cellP);
         float h = frac(sin(dot(cell, float2(127.1f, 311.7f))) * 43758.5453f);
-        float mottling = 0.72f + 0.28f * h;
+        float mottling = 0.80f + 0.20f * h;
 
-        float2 seamDist = abs(frac(p * 0.5f) - 0.5f);
-        float seam = smoothstep(0.46f, 0.50f, max(seamDist.x, seamDist.y));
+        float2 seamDist = abs(frac(cellP) - 0.5f);
+        float seam = smoothstep(0.475f, 0.50f, max(seamDist.x, seamDist.y));
         diffuseAlbedo.rgb *= mottling;
-        diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb, float3(0.018f, 0.020f, 0.030f), seam * 0.55f);
+        diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb, float3(0.032f, 0.034f, 0.046f), seam * 0.26f);
     }
 
     // The graveyard soil outside the ring: soft patches, pebbles and cracks.
@@ -204,6 +216,51 @@ float4 PS(VertexOut pin) : SV_Target
             diffuseAlbedo.rgb *= 0.88f + 0.10f * weaveA + 0.10f * weaveB;
             roughness = saturate(roughness + 0.05f);
         }
+        else if(gMiscUint4.x == 17)
+        {
+            // S4: rusted iron: patchy rust blotches over flaking metal.
+            float rust = smoothstep(0.35f, 0.72f, Fbm3(pin.PosW * 2.2f + 19.0f));
+            float flake = Fbm3(pin.PosW * 5.5f + 4.0f);
+            diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb,
+                                     float3(0.30f, 0.14f, 0.07f) * (0.8f + 0.4f * flake),
+                                     rust * 0.55f);
+            diffuseAlbedo.rgb *= 0.86f + 0.22f * flake;
+            roughness = saturate(roughness + 0.08f * rust);
+        }
+        else if(gMiscUint4.x == 18)
+        {
+            // S4: obsidian / ritual stone: low-frequency veins and slight sheen.
+            float vein = smoothstep(0.58f, 0.76f, Fbm3(pin.PosW * 1.25f + 9.0f));
+            float body = Fbm3(pin.PosW * 0.65f + 2.0f);
+            diffuseAlbedo.rgb *= 0.82f + 0.32f * body;
+            diffuseAlbedo.rgb = lerp(diffuseAlbedo.rgb,
+                                     float3(0.12f, 0.18f, 0.24f), vein * 0.30f);
+            roughness = saturate(roughness - 0.10f);
+            fresnelR0 = saturate(fresnelR0 + float3(0.03f, 0.03f, 0.03f));
+        }
+    }
+
+    // S1: triplanar modulation detail texture (R = brightness, mean 0.5;
+    // G = roughness offset, mean 0.5). gMiscUint4.w is the F1 toggle and
+    // matData.DiffuseMapIndex == 0 means "no texture".
+    if(gMiscUint4.w != 0 && matData.DiffuseMapIndex != 0)
+    {
+        Texture2D detailTex = ResourceDescriptorHeap[matData.DiffuseMapIndex];
+        SamplerState detailSampler = GetAnisoWrapSampler();
+
+        // One tile ~= 2 model units (roughly 2 m for the humanoid assets).
+        float3 lp = pin.LocalPos * 0.5f;
+        float3 ln = normalize(pin.LocalNormal);
+        float3 w = pow(abs(ln), 4.0f);
+        w /= max(w.x + w.y + w.z, 1e-4f);
+
+        float4 tx = detailTex.Sample(detailSampler, lp.zy);
+        float4 ty = detailTex.Sample(detailSampler, lp.xz);
+        float4 tz = detailTex.Sample(detailSampler, lp.xy);
+        float4 detail = tx * w.x + ty * w.y + tz * w.z;
+
+        diffuseAlbedo.rgb *= detail.r * 2.0f;
+        roughness = saturate(roughness + (detail.g - 0.5f) * 0.30f);
     }
 
     // Light terms.
@@ -230,6 +287,11 @@ float4 PS(VertexOut pin) : SV_Target
         normalW, toEyeW, shadowFactor);
 
     float4 litColor = ambient + directLight;
+
+    // S1: BasicLit self-emissive (gMiscUint4.z = flag, gMiscFloat4.x = strength).
+    // Stays in the lit pass so it still receives fog and bloom naturally.
+    if(gMiscUint4.z != 0)
+        litColor.rgb += diffuseAlbedo.rgb * gMiscFloat4.x;
 
     // Distance fog lets the arena edge dissolve into the dark.
     float fogAmount = 0.0f;

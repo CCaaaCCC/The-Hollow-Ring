@@ -1,0 +1,43 @@
+{
+  "asset": "pillar",
+  "groups": [
+    {
+      "file": "pillar_00.txt",
+      "material": "stone",
+      "triangles": 608,
+      "vertices": 1122
+    },
+    {
+      "file": "pillar_01.txt",
+      "material": "rune",
+      "triangles": 288,
+      "vertices": 518
+    }
+  ],
+  "materials": {
+    "rune": {
+      "emissive": 0.0,
+      "rgb": [
+        0.46,
+        0.45,
+        0.42
+      ],
+      "roughness": 0.8,
+      "surface": 0,
+      "tex": "rune_detail"
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.3,
+        0.305,
+        0.34
+      ],
+      "roughness": 0.9,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "pillar",
+  "skinned": false
+}

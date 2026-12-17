@@ -29,16 +29,24 @@ if not exist "%ROOT%bin\D3D12" mkdir "%ROOT%bin\D3D12"
 copy /Y "%ROOT%Shaders\*.hlsl" "%ROOT%bin\Shaders\" >nul
 copy /Y "%ROOT%Shaders\*.h" "%ROOT%bin\Shaders\" >nul
 copy /Y "%ROOT%Models\skull.txt" "%ROOT%bin\Models\" >nul
+if not exist "%ROOT%bin\Models\skull" mkdir "%ROOT%bin\Models\skull"
+xcopy /Y /Q "%ROOT%Models\skull\*.txt" "%ROOT%bin\Models\skull\" >nul
 if not exist "%ROOT%bin\Models\player" mkdir "%ROOT%bin\Models\player"
 xcopy /Y /Q "%ROOT%Models\player\*.txt" "%ROOT%bin\Models\player\" >nul
 if not exist "%ROOT%bin\Models\player_skinned" mkdir "%ROOT%bin\Models\player_skinned"
 xcopy /Y /Q "%ROOT%Models\player_skinned\*.txt" "%ROOT%bin\Models\player_skinned\" >nul
+if not exist "%ROOT%bin\Models\player_skinned_v2" mkdir "%ROOT%bin\Models\player_skinned_v2"
+xcopy /Y /Q "%ROOT%Models\player_skinned_v2\*.txt" "%ROOT%bin\Models\player_skinned_v2\" >nul
 xcopy /Y /Q /I /E "%ROOT%Models\props\*" "%ROOT%bin\Models\props\" >nul
+if not exist "%ROOT%bin\Textures" mkdir "%ROOT%bin\Textures"
+copy /Y "%ROOT%Textures\*.png" "%ROOT%bin\Textures\" >nul
 xcopy /Y /Q /I "%ROOT%Models\zombie\*.txt" "%ROOT%bin\Models\zombie\" >nul
-for %%D in (warden lich boss) do (
+for %%D in (warden lich boss zombie_v2 lich_v2 boss_v2) do (
     if not exist "%ROOT%bin\Models\%%D" mkdir "%ROOT%bin\Models\%%D"
     xcopy /Y /Q "%ROOT%Models\%%D\*.txt" "%ROOT%bin\Models\%%D\" >nul
 )
+if not exist "%ROOT%bin\Models\warden_skinned" mkdir "%ROOT%bin\Models\warden_skinned"
+xcopy /Y /Q "%ROOT%Models\warden_skinned\*.txt" "%ROOT%bin\Models\warden_skinned\" >nul
 set "D3D12BIN=%ROOT%Demos\C8_LitShapes\packages\Microsoft.Direct3D.D3D12.1.610.4\build\native\bin\x64"
 if not exist "%D3D12BIN%\D3D12Core.dll" (
     echo [ERROR] NuGet package Microsoft.Direct3D.D3D12 is not restored.

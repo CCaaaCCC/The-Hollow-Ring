@@ -1,0 +1,5 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+ritual_pylon_00.txt 0.115 0.120 0.140 0.920 surface=18 tex=stone_detail
+ritual_pylon_01.txt 0.220 0.225 0.250 0.860 surface=18 tex=stone_detail
+ritual_pylon_02.txt 0.100 0.350 0.400 0.500 surface=0 emissive=1.60 tex=rune_detail
+ritual_pylon_03.txt 0.350 0.900 0.950 0.250 surface=0 emissive=2.20 tex=crystal_detail

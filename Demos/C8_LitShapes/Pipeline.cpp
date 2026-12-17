@@ -33,6 +33,10 @@ void LitShapesApp::BuildCbvSrvUavDescriptorHeap()
     CbvSrvUavHeap& cbvSrvUavHeap = CbvSrvUavHeap::Get();
     cbvSrvUavHeap.Init(md3dDevice.Get(), CBV_SRV_UAV_HEAP_CAPACITY);
 
+    // S1: reserve bindless index 0 as the "no texture" sentinel before ImGui or
+    // any SRV can claim it, so shaders can test `DiffuseMapIndex != 0`.
+    (void)cbvSrvUavHeap.NextFreeIndex();
+
     InitImgui(cbvSrvUavHeap);
 }
 

@@ -34,6 +34,12 @@ struct RenderItem
     DirectX::XMFLOAT4X4 TexTransform = MathHelper::Identity4x4();
 
     DirectX::GraphicsResource MemHandleToObjectCB;
+    // S3: per-actor bone palette. DrawRenderItems binds this before the draw
+    // when UsesBones is set, so several skinned actors can share one layer.
+    // SharedGraphicsResource is copyable, so every part of one actor can hold
+    // a handle to the same per-frame allocation.
+    DirectX::SharedGraphicsResource MemHandleToBonesCB;
+    bool UsesBones = false;
 
     Material* Mat = nullptr;
     MeshGeometry* Geo = nullptr;
@@ -43,6 +49,11 @@ struct RenderItem
     UINT IndexCount = 0;
     UINT StartIndexLocation = 0;
     int BaseVertexLocation = 0;
+
+    // S4: local-space bounds from SubmeshGeometry for CPU frustum culling.
+    DirectX::XMFLOAT3 BoundsCenter = { 0.0f, 0.0f, 0.0f };
+    DirectX::XMFLOAT3 BoundsExtents = { 0.0f, 0.0f, 0.0f };
+    bool Cullable = false;
 
     bool Visible = true;
 
@@ -85,6 +96,8 @@ struct PylonActor
     RenderItem* Crystal = nullptr;
     RenderItem* Ring = nullptr;
     RenderItem* Scorch = nullptr;
+    // S4: soft additive pool of light on the ground below the pylon.
+    RenderItem* GroundGlow = nullptr;
 };
 
 class LitShapesApp : public D3DApp
@@ -134,6 +147,8 @@ private:
     void BuildShadersAndInputLayout();
     void BuildPSOs();
     void BuildFrameResources();
+    void LoadTextureSet(const std::string& name);
+    void RegisterTextureSrvs();
     void BuildMaterials();
     void BuildArena();
     void BuildGraveyard();
@@ -158,7 +173,9 @@ private:
 
     RenderItem* AddRenderItem(RenderLayer layer, Material* mat, MeshGeometry* geo,
                               SubmeshGeometry& drawArgs, bool visible = true);
-    void DrawRenderItems(ID3D12GraphicsCommandList* cmdList, const std::vector<RenderItem*>& ritems);
+    void DrawRenderItems(ID3D12GraphicsCommandList* cmdList,
+                         const std::vector<RenderItem*>& ritems,
+                         bool shadowPass = false);
     void DrawSkullInstances(ID3D12GraphicsCommandList* cmdList);
 
     // HDR offscreen scene target + bloom mip chain.
@@ -188,6 +205,7 @@ private:
 
     void SyncGameToRenderItems(float dt);
     void UpdateSkyVisuals();
+    void UpdateLanternGlows();
     void UpdatePlayerVisuals(float dt);
     void UpdateKnightVisuals(const SurvivalGame::Player& player, float dt);
     void UpdateSkinnedPlayerVisuals(const SurvivalGame::Player& player, float dt);
@@ -242,6 +260,18 @@ private:
     std::unordered_map<std::string, std::unique_ptr<Material>> mMaterials;
     std::unordered_map<std::string, Microsoft::WRL::ComPtr<ID3D12PipelineState>> mPSOs;
 
+    // S1: bindless modulation textures loaded from Textures/<name>.png. The
+    // upload runs inside the mUploadBatch window; SRV indices are assigned
+    // after BuildCbvSrvUavDescriptorHeap (index 0 is the no-texture sentinel).
+    struct TextureSrv
+    {
+        Microsoft::WRL::ComPtr<ID3D12Resource> Resource;
+        uint32_t SrvIndex = 0;
+    };
+    std::unordered_map<std::string, TextureSrv> mTextureSets;
+    bool mTextureDetailEnabled = true;
+    int TextureIndexFor(const std::string& name) const;
+
     std::vector<D3D12_INPUT_ELEMENT_DESC> mInputLayout;
     std::vector<D3D12_INPUT_ELEMENT_DESC> mSkinnedInputLayout;
 
@@ -275,7 +305,7 @@ private:
     // the animation state machine (locomotion + one-shot actions).
     SkinnedData mPlayerSkin;
     std::vector<std::string> mPlayerClips;
-    DirectX::GraphicsResource mPlayerBonesCB;
+    DirectX::SharedGraphicsResource mPlayerBonesCB;
     std::vector<DirectX::XMFLOAT4X4> mPlayerBoneMats;
     struct PlayerAnimState
     {
@@ -285,6 +315,11 @@ private:
         std::string ActionClip;
         float ActionTime = 0.0f;
         float ActionDuration = 0.0f;
+        // S2: Death holds its last pose instead of fading out; Block is a
+        // persistent layer polled from mGame.IsBlocking().
+        bool ActionHold = false;
+        float BlockTime = 0.0f;
+        float BlockWeight = 0.0f;
     };
     PlayerAnimState mPlayerAnim;
 
@@ -305,6 +340,29 @@ private:
     bool mUseWardenModel = false;
     bool mUseLichModel = false;
     bool mUseBossModel = false;
+
+    // S3: skinned warden (Models/warden_skinned) with per-actor animation
+    // state and a dedicated bone palette per actor.
+    PropSet mWardenSkinnedModel;
+    SkinnedData mWardenSkin;
+    std::vector<std::string> mWardenClips;
+    std::vector<DirectX::XMFLOAT4X4> mWardenBoneMats;
+    bool mUseSkinnedWarden = false;
+    struct WardenAnimState
+    {
+        std::string Clip;
+        float Time = 0.0f;
+        std::string PrevClip;
+        float PrevTime = 0.0f;
+        float Fade = 1.0f;
+        float StalkTime = 0.0f;
+        float HitTimer = 0.0f;
+        float PrevHitFlash = 0.0f;
+    };
+    std::array<WardenAnimState, SurvivalGame::MaxWardens> mWardenAnim;
+    void UpdateSkinnedWardenAnim(int index, ModelActor& actor,
+                                 const SurvivalGame::Warden* warden,
+                                 bool dying, float deathProgress, float animDt);
 
     std::array<PylonActor, SurvivalGame::MaxPylons> mPylonActors;
     std::vector<SurvivalGame::CircleCollider> mStaticColliders;
@@ -332,6 +390,11 @@ private:
     float mBossNovaTimer = 0.0f;
     float mBossNovaX = 0.0f;
     float mBossNovaZ = 0.0f;
+
+    // S4: lantern positions/ground glows for local lights and additive pools.
+    std::vector<DirectX::XMFLOAT2> mLanternPositions;
+    std::vector<RenderItem*> mLanternGlows;
+    float mEmberAccumulator = 0.0f;
 
     static constexpr int MaxTrailParticles = 96;
     std::array<TrailParticle, MaxTrailParticles> mTrailParticles;
@@ -384,9 +447,18 @@ private:
     bool mGpuTimingActive = false;
     bool mShowGpuTiming = true;
 
+    // S0: scene statistics accumulated while recording the current frame's
+    // shadow + main passes. The F1 panel reads the previous frame's totals
+    // (UpdateImgui runs before the counters are reset in Draw).
+    uint32_t mStatDrawCalls = 0;
+    uint32_t mStatVisibleItems = 0;
+    uint64_t mStatTriangles = 0;
+
     PerPassCB mMainPassCB;
     DirectX::XMFLOAT4X4 mView = MathHelper::Identity4x4();
     DirectX::XMFLOAT4X4 mProj = MathHelper::Identity4x4();
+    // S4: light-space view-projection for shadow-pass CPU culling.
+    DirectX::XMFLOAT4X4 mShadowViewProj = MathHelper::Identity4x4();
     DirectX::XMFLOAT3 mEyePos = { 0.0f, 0.0f, 0.0f };
 
     float mCameraYaw = 0.0f;

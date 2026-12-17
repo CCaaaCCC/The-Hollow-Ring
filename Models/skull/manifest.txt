@@ -1,0 +1,2 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+skull_00.txt 0.550 0.520 0.420 0.800 surface=15 tex=bone_detail

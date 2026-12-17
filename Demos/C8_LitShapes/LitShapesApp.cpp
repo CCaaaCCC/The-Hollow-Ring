@@ -92,13 +92,26 @@ bool LitShapesApp::Initialize()
     if (skullGeo != nullptr)
         mGeometries[skullGeo->Name] = std::move(skullGeo);
 
-    // Skinned knight first; fall back to the legacy static mesh and then ghost.
-    mPlayerParts = d3dUtil::BuildSkinnedTxtModelGeometrySet(
-        md3dDevice.Get(), *mUploadBatch.get(),
-        "Models/player_skinned/manifest.txt",
-        "Models/player_skinned/player_rig.txt",
-        "playerSkinnedGeo", mPlayerSkin, mPlayerClips);
-    mUseSkinnedPlayer = !mPlayerParts.empty() && mPlayerSkin.BoneCount() > 0;
+    // Skinned knight first (S2 prefers the V2 rig with 9 clips), then the
+    // archived V1 rig, then the legacy static mesh, then the procedural ghost.
+    mPlayerParts.clear();
+    mPlayerClips.clear();
+    auto tryLoadSkinnedPlayer = [&](const char* dir) -> bool
+    {
+        std::vector<std::string> clips;
+        std::vector<TxtModelPart> parts = d3dUtil::BuildSkinnedTxtModelGeometrySet(
+            md3dDevice.Get(), *mUploadBatch.get(),
+            std::string(dir) + "/manifest.txt",
+            std::string(dir) + "/player_rig.txt",
+            "playerSkinnedGeo", mPlayerSkin, clips);
+        if (parts.empty() || mPlayerSkin.BoneCount() == 0)
+            return false;
+        mPlayerParts = std::move(parts);
+        mPlayerClips = std::move(clips);
+        return true;
+    };
+    mUseSkinnedPlayer = tryLoadSkinnedPlayer("Models/player_skinned_v2") ||
+                       tryLoadSkinnedPlayer("Models/player_skinned");
     if (mUseSkinnedPlayer)
     {
         mPlayerBoneMats.assign(mPlayerSkin.BoneCount(), MathHelper::Identity4x4());
@@ -111,37 +124,84 @@ bool LitShapesApp::Initialize()
     }
 
     // Blender-authored props. A missing manifest just leaves the set empty and
-    // the builders fall back to primitives.
-    const char* propNames[] = {
-        "headstone_a", "headstone_b", "cross", "tree", "crypt",
-        "fence", "obelisk", "lantern", "pillar", "pillar_broken",
-        "ritual_pylon"
-    };
-    for (const char* propName : propNames)
+    // the builders fall back to primitives. S1: the ritual pylon prefers the V2
+    // directory (metadata driven) and falls back to the legacy folder.
+    auto loadPropSet = [&](const char* key, const char* dirName, const char* fallbackDir)
     {
         PropSet set;
+        const std::string geoPrefix = std::string("prop_") + key;
         set.Parts = d3dUtil::BuildTxtModelGeometrySet(
             md3dDevice.Get(), *mUploadBatch.get(),
-            std::string("Models/props/") + propName + "/manifest.txt",
-            std::string("prop_") + propName);
+            std::string("Models/props/") + dirName + "/manifest.txt", geoPrefix);
+        if (set.Parts.empty() && fallbackDir != nullptr)
+        {
+            set.Parts = d3dUtil::BuildTxtModelGeometrySet(
+                md3dDevice.Get(), *mUploadBatch.get(),
+                std::string("Models/props/") + fallbackDir + "/manifest.txt", geoPrefix);
+        }
         if (!set.Parts.empty())
-            mPropTypes[propName] = std::move(set);
-    }
+            mPropTypes[key] = std::move(set);
+    };
+    // S4: every prop prefers its V2 directory and falls back to the legacy
+    // folder when the new asset is missing.
+    loadPropSet("headstone_a", "headstone_a_v2", "headstone_a");
+    loadPropSet("headstone_b", "headstone_b_v2", "headstone_b");
+    loadPropSet("cross", "cross_v2", "cross");
+    loadPropSet("tree", "tree_v2", "tree");
+    loadPropSet("crypt", "crypt_v2", "crypt");
+    loadPropSet("fence", "fence_v2", "fence");
+    loadPropSet("obelisk", "obelisk_v2", "obelisk");
+    loadPropSet("lantern", "lantern_v2", "lantern");
+    loadPropSet("pillar", "pillar_v2", "pillar");
+    loadPropSet("pillar_broken", "pillar_broken_v2", "pillar_broken");
+    loadPropSet("ritual_pylon", "ritual_pylon_v2", "ritual_pylon");
 
-    mZombieModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
-        md3dDevice.Get(), *mUploadBatch.get(), "Models/zombie/manifest.txt", "zombieGeo");
+    auto loadStaticModelSet = [&](const char* geoPrefix, const char* dirName,
+                                  const char* fallbackDir) -> std::vector<TxtModelPart>
+    {
+        std::vector<TxtModelPart> parts = d3dUtil::BuildTxtModelGeometrySet(
+            md3dDevice.Get(), *mUploadBatch.get(),
+            std::string("Models/") + dirName + "/manifest.txt", geoPrefix);
+        if (parts.empty() && fallbackDir != nullptr)
+        {
+            parts = d3dUtil::BuildTxtModelGeometrySet(
+                md3dDevice.Get(), *mUploadBatch.get(),
+                std::string("Models/") + fallbackDir + "/manifest.txt", geoPrefix);
+        }
+        return parts;
+    };
+    mZombieModel.Parts = loadStaticModelSet("zombieGeo", "zombie_v2", "zombie");
 
+    // Static warden stays as the skinned warden's first fallback.
     mWardenModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
         md3dDevice.Get(), *mUploadBatch.get(), "Models/warden/manifest.txt", "wardenGeo");
-    mLichModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
-        md3dDevice.Get(), *mUploadBatch.get(), "Models/lich/manifest.txt", "lichGeo");
-    mBossModel.Parts = d3dUtil::BuildTxtModelGeometrySet(
-        md3dDevice.Get(), *mUploadBatch.get(), "Models/boss/manifest.txt", "bossGeo");
+    // S3: skinned warden; the static model above stays as the first fallback.
+    mWardenSkinnedModel.Parts = d3dUtil::BuildSkinnedTxtModelGeometrySet(
+        md3dDevice.Get(), *mUploadBatch.get(),
+        "Models/warden_skinned/manifest.txt",
+        "Models/warden_skinned/warden_rig.txt",
+        "wardenSkinnedGeo", mWardenSkin, mWardenClips);
+    mUseSkinnedWarden = !mWardenSkinnedModel.Parts.empty() && mWardenSkin.BoneCount() > 0;
+    if (mUseSkinnedWarden)
+        mWardenBoneMats.assign(mWardenSkin.BoneCount(), MathHelper::Identity4x4());
+    mLichModel.Parts = loadStaticModelSet("lichGeo", "lich_v2", "lich");
+    mBossModel.Parts = loadStaticModelSet("bossGeo", "boss_v2", "boss");
+
+    // S1: stage the procedural modulation textures inside the upload batch.
+    // Missing files are non-fatal and simply leave index 0 (no texture).
+    const char* textureNames[] = {
+        "stone_detail", "rune_detail", "crystal_detail",
+        "metal_detail", "cloth_detail", "bone_detail", "wood_detail"
+    };
+    for (const char* textureName : textureNames)
+        LoadTextureSet(textureName);
 
     std::future<void> result = mUploadBatch->End(mCommandQueue.Get());
 
     BuildRootSignature();
     BuildCbvSrvUavDescriptorHeap();
+    // Descriptor heap (and the reserved index 0) now exist: register SRVs.
+    RegisterTextureSrvs();
     CreateOffscreenTargets();
     CreateShadowMap();
     BuildShadersAndInputLayout();
@@ -277,6 +337,12 @@ void LitShapesApp::Draw(const GameTimer& gt)
 
     UpdateImgui(gt);
 
+    // S0: reset the scene counters before recording this frame's shadow and
+    // main passes; the next frame's F1 panel reads the completed totals.
+    mStatDrawCalls = 0;
+    mStatVisibleItems = 0;
+    mStatTriangles = 0;
+
     auto cmdListAlloc = mCurrFrameResource->CmdListAlloc;
 
     ThrowIfFailed(cmdListAlloc->Reset());
@@ -348,11 +414,10 @@ void LitShapesApp::Draw(const GameTimer& gt)
     mCommandList->SetPipelineState(mPSOs["opaque"].Get());
     DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Opaque]);
 
-    if (mUseSkinnedPlayer)
+    // S3: every skinned actor binds its own bone CB inside DrawRenderItems.
+    if (!mRitemLayer[(int)RenderLayer::Skinned].empty())
     {
         mCommandList->SetPipelineState(mPSOs["skinned"].Get());
-        mCommandList->SetGraphicsRootConstantBufferView(
-            GFX_ROOT_ARG_BONES_CBV, mPlayerBonesCB.GpuAddress());
         DrawRenderItems(mCommandList.Get(), mRitemLayer[(int)RenderLayer::Skinned]);
     }
 

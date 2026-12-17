@@ -1,0 +1,60 @@
+{
+  "asset": "lantern",
+  "groups": [
+    {
+      "file": "lantern_00.txt",
+      "material": "stone",
+      "triangles": 144,
+      "vertices": 299
+    },
+    {
+      "file": "lantern_01.txt",
+      "material": "stoneLight",
+      "triangles": 108,
+      "vertices": 178
+    },
+    {
+      "file": "lantern_02.txt",
+      "material": "flame",
+      "triangles": 12,
+      "vertices": 24
+    }
+  ],
+  "materials": {
+    "flame": {
+      "emissive": 2.0,
+      "rgb": [
+        0.95,
+        0.62,
+        0.24
+      ],
+      "roughness": 0.4,
+      "surface": 0,
+      "tex": "crystal_detail"
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.3,
+        0.305,
+        0.34
+      ],
+      "roughness": 0.9,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "stoneLight": {
+      "emissive": 0.0,
+      "rgb": [
+        0.4,
+        0.4,
+        0.42
+      ],
+      "roughness": 0.86,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "lantern",
+  "skinned": false
+}

@@ -1,0 +1,60 @@
+{
+  "asset": "pillar_broken",
+  "groups": [
+    {
+      "file": "pillar_broken_00.txt",
+      "material": "stone",
+      "triangles": 172,
+      "vertices": 362
+    },
+    {
+      "file": "pillar_broken_01.txt",
+      "material": "rune",
+      "triangles": 48,
+      "vertices": 74
+    },
+    {
+      "file": "pillar_broken_02.txt",
+      "material": "break",
+      "triangles": 36,
+      "vertices": 72
+    }
+  ],
+  "materials": {
+    "break": {
+      "emissive": 0.0,
+      "rgb": [
+        0.19,
+        0.185,
+        0.185
+      ],
+      "roughness": 0.95,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "rune": {
+      "emissive": 0.0,
+      "rgb": [
+        0.44,
+        0.43,
+        0.4
+      ],
+      "roughness": 0.82,
+      "surface": 0,
+      "tex": "rune_detail"
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.295,
+        0.3,
+        0.335
+      ],
+      "roughness": 0.9,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "pillar_broken",
+  "skinned": false
+}

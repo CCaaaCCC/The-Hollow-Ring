@@ -29,8 +29,18 @@ RenderItem* LitShapesApp::AddRenderItem(RenderLayer layer, Material* mat, MeshGe
     ritem->IndexCount = drawArgs.IndexCount;
     ritem->StartIndexLocation = drawArgs.StartIndexLocation;
     ritem->BaseVertexLocation = drawArgs.BaseVertexLocation;
+    ritem->BoundsCenter = drawArgs.Bounds.Center;
+    ritem->BoundsExtents = drawArgs.Bounds.Extents;
+    // S4: only lit opaque meshes with valid bounds take part in CPU culling.
+    ritem->Cullable = layer == RenderLayer::Opaque &&
+        (drawArgs.Bounds.Extents.x > 0.0f || drawArgs.Bounds.Extents.y > 0.0f ||
+         drawArgs.Bounds.Extents.z > 0.0f);
     ritem->Visible = visible;
     ritem->FxType = mat != nullptr ? (uint32_t)mat->SurfaceType : 0;
+    // S1: BasicLit self-emissive strength travels through FxParams.x; non-
+    // emissive materials must not keep the default 1.0 value.
+    if (mat != nullptr)
+        ritem->FxParams.x = mat->EmissiveStrength;
 
     RenderItem* result = ritem.get();
     mAllRitems.push_back(std::move(ritem));
@@ -39,20 +49,45 @@ RenderItem* LitShapesApp::AddRenderItem(RenderLayer layer, Material* mat, MeshGe
 }
 
 void LitShapesApp::DrawRenderItems(ID3D12GraphicsCommandList* cmdList,
-                                  const std::vector<RenderItem*>& ritems)
+                                  const std::vector<RenderItem*>& ritems,
+                                  bool shadowPass)
 {
+    const XMMATRIX cullViewProj = shadowPass
+        ? XMLoadFloat4x4(&mShadowViewProj)
+        : XMMatrixMultiply(XMLoadFloat4x4(&mView), XMLoadFloat4x4(&mProj));
+
     for (RenderItem* ri : ritems)
     {
         if (!ri->Visible)
             continue;
+
+        // S4: conservative CPU frustum culling; both the main camera and the
+        // shadow pass use their own view-projection.
+        if (ri->Cullable &&
+            AabbOutsideClip(ri->BoundsCenter, ri->BoundsExtents,
+                            XMLoadFloat4x4(&ri->World), cullViewProj))
+        {
+            continue;
+        }
 
         cmdList->IASetVertexBuffers(0, 1, &ri->Geo->VertexBufferView());
         cmdList->IASetIndexBuffer(&ri->Geo->IndexBufferView());
         cmdList->IASetPrimitiveTopology(ri->PrimitiveType);
         cmdList->SetGraphicsRootConstantBufferView(
             GFX_ROOT_ARG_OBJECT_CBV, ri->MemHandleToObjectCB.GpuAddress());
+        // S3: bind the actor's bone palette right before its skinned draw.
+        if (ri->UsesBones)
+        {
+            cmdList->SetGraphicsRootConstantBufferView(
+                GFX_ROOT_ARG_BONES_CBV, ri->MemHandleToBonesCB.GpuAddress());
+        }
         cmdList->DrawIndexedInstanced(
             ri->IndexCount, 1, ri->StartIndexLocation, ri->BaseVertexLocation, 0);
+
+        // S0: read-only draw statistics (main + shadow passes both call here).
+        ++mStatDrawCalls;
+        ++mStatVisibleItems;
+        mStatTriangles += (uint64_t)(ri->IndexCount / 3);
     }
 }
 
@@ -83,6 +118,12 @@ void LitShapesApp::DrawSkullInstances(ID3D12GraphicsCommandList* cmdList)
     cmdList->DrawIndexedInstanced(
         drawArgs.IndexCount, (UINT)mSkullInstances.size(),
         drawArgs.StartIndexLocation, drawArgs.BaseVertexLocation, 0);
+
+    // S0: one instanced draw; triangles scale with the instance count.
+    ++mStatDrawCalls;
+    ++mStatVisibleItems;
+    mStatTriangles += (uint64_t)(drawArgs.IndexCount / 3) *
+                      (uint64_t)mSkullInstances.size();
 }
 
 void LitShapesApp::BuildSkullInstances()
@@ -195,23 +236,44 @@ void LitShapesApp::BuildWardens()
     mWardenActors.clear();
     mWardenActors.resize(SurvivalGame::MaxWardens);
 
-    mUseWardenModel = !mWardenModel.Parts.empty() &&
+    // S3 fallback chain: skinned warden -> static Models/warden -> primitives.
+    mUseSkinnedWarden = mUseSkinnedWarden && !mWardenSkinnedModel.Parts.empty() &&
+        mWardenSkinnedModel.Mats.size() == mWardenSkinnedModel.Parts.size();
+    mUseWardenModel = !mUseSkinnedWarden && !mWardenModel.Parts.empty() &&
         mWardenModel.Mats.size() == mWardenModel.Parts.size();
 
     for (int i = 0; i < SurvivalGame::MaxWardens; ++i)
     {
         ModelActor& actor = mWardenActors[(size_t)i];
 
+        if (mUseSkinnedWarden)
+        {
+            for (size_t p = 0; p < mWardenSkinnedModel.Parts.size(); ++p)
+            {
+                MeshGeometry* geo = mWardenSkinnedModel.Parts[p].Geometry.get();
+                RenderItem* item = AddRenderItem(
+                    RenderLayer::Skinned, mWardenSkinnedModel.Mats[p],
+                    geo, geo->DrawArgs["model"], false);
+                actor.Parts.push_back(item);
+            }
+            // The skinned model carries emissive rune/eye groups; no FX eyes.
+            continue;
+        }
+
         if (mUseWardenModel)
         {
             for (size_t p = 0; p < mWardenModel.Parts.size(); ++p)
             {
-                MeshGeometry* geo = mWardenModel.Parts[p].Geometry.get();
-                const bool glow = IsGlowPart(mWardenModel.Parts[p]);
+                const TxtModelPart& part = mWardenModel.Parts[p];
+                MeshGeometry* geo = part.Geometry.get();
+                // S1/S4: explicit emissive metadata stays on the lit layer;
+                // legacy models keep the IsGlowPart FX heuristic.
+                const bool legacyGlow = part.SurfaceType < 0 && part.Emissive <= 0.0f &&
+                                        IsGlowPart(part);
                 RenderItem* item = AddRenderItem(
-                    glow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
+                    legacyGlow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
                     mWardenModel.Mats[p], geo, geo->DrawArgs["model"], false);
-                if (glow)
+                if (legacyGlow)
                 {
                     item->FxType = 5;
                     item->FxParams = XMFLOAT4(1.8f, 0.33f * (float)p, 0.0f, 0.0f);
@@ -261,12 +323,14 @@ void LitShapesApp::BuildLiches()
         {
             for (size_t p = 0; p < mLichModel.Parts.size(); ++p)
             {
-                MeshGeometry* geo = mLichModel.Parts[p].Geometry.get();
-                const bool glow = IsGlowPart(mLichModel.Parts[p]);
+                const TxtModelPart& part = mLichModel.Parts[p];
+                MeshGeometry* geo = part.Geometry.get();
+                const bool legacyGlow = part.SurfaceType < 0 && part.Emissive <= 0.0f &&
+                                        IsGlowPart(part);
                 RenderItem* item = AddRenderItem(
-                    glow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
+                    legacyGlow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
                     mLichModel.Mats[p], geo, geo->DrawArgs["model"], false);
-                if (glow)
+                if (legacyGlow)
                 {
                     item->FxType = 5;
                     item->FxParams = XMFLOAT4(1.6f, 0.47f * (float)p, 0.0f, 0.0f);
@@ -311,16 +375,25 @@ void LitShapesApp::BuildBoss()
     {
         for (size_t p = 0; p < mBossModel.Parts.size(); ++p)
         {
-            MeshGeometry* geo = mBossModel.Parts[p].Geometry.get();
-            const bool glow = IsGlowPart(mBossModel.Parts[p]);
+            const TxtModelPart& part = mBossModel.Parts[p];
+            MeshGeometry* geo = part.Geometry.get();
+            const bool legacyGlow = part.SurfaceType < 0 && part.Emissive <= 0.0f &&
+                                    IsGlowPart(part);
+            const bool emissivePart = part.Emissive > 0.0f;
             RenderItem* item = AddRenderItem(
-                glow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
-                glow ? mMaterials["bossCore1"].get() : mBossModel.Mats[p],
+                legacyGlow ? RenderLayer::FxOpaque : RenderLayer::Opaque,
+                legacyGlow ? mMaterials["bossCore1"].get() : mBossModel.Mats[p],
                 geo, geo->DrawArgs["model"], false);
-            if (glow)
+            if (legacyGlow)
             {
                 item->FxType = 5;
                 item->FxParams = XMFLOAT4(1.9f, 0.43f * (float)p, 0.0f, 0.0f);
+                mBossCoreParts.push_back(item);
+            }
+            else if (emissivePart)
+            {
+                // S4: metadata emissive core stays lit (BasicLit self-emissive)
+                // and still swaps phase materials in UpdateBossVisuals.
                 mBossCoreParts.push_back(item);
             }
             mBossActor.Parts.push_back(item);

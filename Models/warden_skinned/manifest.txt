@@ -1,0 +1,7 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+warden_00.txt 0.210 0.220 0.250 0.500 surface=14 tex=metal_detail
+warden_01.txt 0.095 0.100 0.115 0.620 surface=14 tex=metal_detail
+warden_02.txt 0.300 0.065 0.060 0.900 surface=16 tex=cloth_detail
+warden_03.txt 0.950 0.380 0.120 0.300 surface=0 emissive=1.80 tex=rune_detail
+warden_04.txt 0.620 0.650 0.700 0.350 surface=14 tex=metal_detail
+warden_05.txt 0.950 0.550 0.200 0.200 surface=0 emissive=2.50

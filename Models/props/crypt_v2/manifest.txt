@@ -1,0 +1,4 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+crypt_00.txt 0.300 0.305 0.340 0.900 surface=12 tex=stone_detail
+crypt_01.txt 0.400 0.400 0.420 0.860 surface=12 tex=stone_detail
+crypt_02.txt 0.045 0.050 0.060 1.000 surface=0

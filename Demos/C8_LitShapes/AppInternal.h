@@ -75,7 +75,7 @@ namespace appdetail
                           0.7152f * part.DiffuseAlbedo.y +
                           0.0722f * part.DiffuseAlbedo.z;
 
-        if (setName == "warden")
+        if (setName == "warden" || setName == "wardenSkinned")
             return part.Roughness >= 0.85f ? 16 : 14; // cloth / metal
 
         if (setName == "lich")
@@ -114,6 +114,46 @@ namespace appdetail
         // RenderItem stores row-major world matrices; UpdatePerObjectCB does the
         // single transpose when writing the GPU cbuffer.
         XMStoreFloat4x4(&item->World, world);
+    }
+
+    // S4: conservative CPU frustum check for an AABB transformed into clip
+    // space. Returns true only when all 8 corners fall outside one clip plane,
+    // so boxes that cross the camera or a plane are never culled.
+    inline bool AabbOutsideClip(const DirectX::XMFLOAT3& center,
+                                const DirectX::XMFLOAT3& extents,
+                                FXMMATRIX world, FXMMATRIX viewProj)
+    {
+        const XMMATRIX m = XMMatrixMultiply(world, viewProj);
+        bool outsideLeft = true;
+        bool outsideRight = true;
+        bool outsideBottom = true;
+        bool outsideTop = true;
+        bool outsideNear = true;
+        bool outsideFar = true;
+
+        for (int i = 0; i < 8; ++i)
+        {
+            const XMVECTOR corner = XMVectorSet(
+                center.x + ((i & 1) ? extents.x : -extents.x),
+                center.y + ((i & 2) ? extents.y : -extents.y),
+                center.z + ((i & 4) ? extents.z : -extents.z), 1.0f);
+            const XMVECTOR clip = XMVector4Transform(corner, m);
+            const float x = XMVectorGetX(clip);
+            const float y = XMVectorGetY(clip);
+            const float z = XMVectorGetZ(clip);
+            const float w = XMVectorGetW(clip);
+            if (x >= -w) outsideLeft = false;
+            if (x <= w) outsideRight = false;
+            if (y >= -w) outsideBottom = false;
+            if (y <= w) outsideTop = false;
+            if (z >= 0.0f) outsideNear = false;
+            if (z <= w) outsideFar = false;
+            if (!outsideLeft && !outsideRight && !outsideBottom &&
+                !outsideTop && !outsideNear && !outsideFar)
+                return false;
+        }
+        return outsideLeft || outsideRight || outsideBottom ||
+               outsideTop || outsideNear || outsideFar;
     }
 
     inline const char* RunStateName(SurvivalGame::RunState state)

@@ -210,9 +210,133 @@ void LitShapesApp::UpdateZombieVisuals(float dt)
     }
 }
 
+// S3: advances a skinned warden's clip state machine and uploads its per-actor
+// bone palette. SkinnedData::GetFinalTransforms already returns transposed
+// matrices for the shader, so they are copied without another transpose.
+void LitShapesApp::UpdateSkinnedWardenAnim(int index, ModelActor& actor,
+                                           const SurvivalGame::Warden* warden,
+                                           bool dying, float deathProgress,
+                                           float animDt)
+{
+    if (!mUseSkinnedWarden || !mWardenSkin.HasClip("Stalk"))
+        return;
+
+    WardenAnimState& anim = mWardenAnim[(size_t)index];
+    std::string targetClip;
+    float targetTime = 0.0f;
+
+    if (dying)
+    {
+        targetClip = "Death";
+        const float duration = mWardenSkin.GetClipDuration("Death");
+        targetTime = Clampf(deathProgress, 0.0f, 1.0f) * duration;
+        anim.HitTimer = 0.0f;
+    }
+    else
+    {
+        // A fresh hit (HitFlash rising edge) plays the one-shot Hit clip.
+        if (warden != nullptr)
+        {
+            if (warden->HitFlash > anim.PrevHitFlash + 1e-4f && mWardenSkin.HasClip("Hit"))
+                anim.HitTimer = mWardenSkin.GetClipDuration("Hit");
+            anim.PrevHitFlash = warden->HitFlash;
+        }
+        anim.HitTimer = std::max(0.0f, anim.HitTimer - animDt);
+        anim.StalkTime += animDt;
+
+        const float hitDuration = mWardenSkin.GetClipDuration("Hit");
+        if (anim.HitTimer > 0.0f && hitDuration > 0.0f)
+        {
+            targetClip = "Hit";
+            targetTime = Clampf(hitDuration - anim.HitTimer, 0.0f, hitDuration);
+        }
+        else if (warden != nullptr)
+        {
+            switch (warden->Phase)
+            {
+            case SurvivalGame::WardenPhase::Spawning:
+                targetClip = "Spawn";
+                targetTime = Clampf(warden->SpawnTimer, 0.0f,
+                                    mWardenSkin.GetClipDuration("Spawn"));
+                break;
+            case SurvivalGame::WardenPhase::Windup:
+                targetClip = "Windup";
+                targetTime = Clampf(warden->PhaseTimer, 0.0f,
+                                    mWardenSkin.GetClipDuration("Windup"));
+                break;
+            case SurvivalGame::WardenPhase::Charge:
+                targetClip = "Charge";
+                targetTime = Clampf(warden->PhaseTimer, 0.0f,
+                                    mWardenSkin.GetClipDuration("Charge"));
+                break;
+            case SurvivalGame::WardenPhase::Recover:
+                targetClip = "Recover";
+                // Wall recover lasts 1.7 s: hold the last frame until it ends.
+                targetTime = Clampf(warden->PhaseTimer, 0.0f,
+                                    mWardenSkin.GetClipDuration("Recover"));
+                break;
+            case SurvivalGame::WardenPhase::Stalk:
+            default:
+            {
+                targetClip = "Stalk";
+                const float duration = mWardenSkin.GetClipDuration("Stalk");
+                targetTime = duration > 0.0f ? std::fmod(anim.StalkTime, duration) : 0.0f;
+                break;
+            }
+            }
+        }
+        if (targetClip.empty() || !mWardenSkin.HasClip(targetClip))
+            targetClip = "Stalk";
+    }
+
+    if (targetClip != anim.Clip)
+    {
+        anim.PrevClip = anim.Clip;
+        anim.PrevTime = anim.Time;
+        anim.Clip = targetClip;
+        anim.Time = targetTime;
+        anim.Fade = 0.0f;
+    }
+    else
+    {
+        anim.Time = targetTime;
+    }
+    if (anim.Fade < 1.0f)
+        anim.Fade = std::min(1.0f, anim.Fade + (animDt > 0.0f ? animDt / 0.10f : 0.0f));
+
+    std::vector<AnimationSample> samples;
+    samples.reserve(2);
+    const bool hasPrev = anim.Fade < 1.0f && !anim.PrevClip.empty() &&
+                         mWardenSkin.HasClip(anim.PrevClip);
+    if (hasPrev)
+    {
+        samples.push_back({ anim.Clip, anim.Time, anim.Fade });
+        samples.push_back({ anim.PrevClip, anim.PrevTime, 1.0f - anim.Fade });
+    }
+    else
+    {
+        samples.push_back({ anim.Clip, anim.Time, 1.0f });
+    }
+
+    mWardenSkin.GetFinalTransforms(samples, mWardenBoneMats);
+
+    SkinnedCB boneCB = {};
+    const size_t boneCount = std::min<size_t>(mWardenBoneMats.size(), 96);
+    for (size_t b = 0; b < boneCount; ++b)
+        boneCB.gBoneTransforms[b] = mWardenBoneMats[b];
+    const DirectX::SharedGraphicsResource handle(
+        mLinearAllocator->AllocateConstant(boneCB));
+    for (RenderItem* item : actor.Parts)
+    {
+        item->MemHandleToBonesCB = handle;
+        item->UsesBones = true;
+    }
+}
+
 void LitShapesApp::UpdateWardenVisuals(float dt)
 {
     const int activeCount = mGame.GetActiveWardenCount();
+    const float animDt = (mGame.GetState() == SurvivalGame::RunState::Paused) ? 0.0f : dt;
 
     for (int i = 0; i < SurvivalGame::MaxWardens; ++i)
     {
@@ -225,12 +349,15 @@ void LitShapesApp::UpdateWardenVisuals(float dt)
             for (RenderItem* item : actor.Parts)
                 item->Visible = false;
             for (int e = 0; e < 2; ++e)
-                actor.Eyes[e]->Visible = false;
+            {
+                if (actor.Eyes[e] != nullptr)
+                    actor.Eyes[e]->Visible = false;
+            }
         };
 
         auto placeBody = [&](const XMMATRIX& root)
         {
-            if (mUseWardenModel)
+            if (mUseWardenModel || mUseSkinnedWarden)
             {
                 for (RenderItem* item : actor.Parts)
                 {
@@ -312,8 +439,13 @@ void LitShapesApp::UpdateWardenVisuals(float dt)
                 XMMatrixRotationY(actor.DeathYaw) *
                 XMMatrixTranslation(actor.DeathX, sink, actor.DeathZ);
             placeBody(root);
+            if (mUseSkinnedWarden)
+                UpdateSkinnedWardenAnim(i, actor, nullptr, true, progress, animDt);
             for (int e = 0; e < 2; ++e)
-                actor.Eyes[e]->Visible = false;
+            {
+                if (actor.Eyes[e] != nullptr)
+                    actor.Eyes[e]->Visible = false;
+            }
             continue;
         }
 
@@ -347,6 +479,27 @@ void LitShapesApp::UpdateWardenVisuals(float dt)
         placeBody(root);
 
         const float flash = warden.HitFlash > 0.0f ? warden.HitFlash / 0.15f : 0.0f;
+        if (mUseSkinnedWarden)
+        {
+            UpdateSkinnedWardenAnim(i, actor, &warden, false, 0.0f, animDt);
+
+            // Emissive rune/eye parts pulse during windup/charge and on hit.
+            const bool chargingPhase =
+                warden.Phase == SurvivalGame::WardenPhase::Windup ||
+                warden.Phase == SurvivalGame::WardenPhase::Charge;
+            const float chargePulse = chargingPhase
+                ? 0.65f + 0.35f * std::sin(mVisualTime * 10.0f + (float)i * 1.3f)
+                : 0.0f;
+            for (RenderItem* item : actor.Parts)
+            {
+                if (item->Mat == nullptr || item->Mat->EmissiveStrength <= 0.0f)
+                    continue;
+                item->FxParams.x = item->Mat->EmissiveStrength * (1.0f + 0.8f * chargePulse) +
+                                   6.0f * flash;
+            }
+            continue;
+        }
+
         const float chargeGlow =
             (warden.Phase == SurvivalGame::WardenPhase::Windup ||
              warden.Phase == SurvivalGame::WardenPhase::Charge) ? 1.8f : 0.0f;
@@ -357,6 +510,8 @@ void LitShapesApp::UpdateWardenVisuals(float dt)
                 XMMatrixTranslation(-0.13f + 0.26f * (float)e, 3.03f, 0.27f) *
                 root;
             RenderItem* eye = actor.Eyes[e];
+            if (eye == nullptr)
+                continue;
             eye->Visible = true;
             StoreWorld(eye, eyeWorld);
             eye->FxParams.x = 2.4f + chargeGlow + 6.0f * flash;
@@ -823,6 +978,8 @@ void LitShapesApp::UpdatePylonVisuals()
         actor.Crystal->Visible = alive;
         actor.Ring->Visible = alive;
         actor.Scorch->Visible = inUse && !alive;
+        if (actor.GroundGlow != nullptr)
+            actor.GroundGlow->Visible = alive;
 
         if (!alive)
             continue;
@@ -860,6 +1017,15 @@ void LitShapesApp::UpdatePylonVisuals()
                    XMMatrixScaling(5.4f, 5.4f, 1.0f) *
                    XMMatrixRotationX(XM_PIDIV2) *
                    XMMatrixTranslation(pylon.X, 0.020f, pylon.Z));
+
+        if (actor.GroundGlow != nullptr)
+        {
+            actor.GroundGlow->Visible = true;
+            actor.GroundGlow->FxParams = XMFLOAT4(
+                0.16f + 0.16f * healthRatio + 0.30f * hitFlash +
+                    (resonant ? 0.22f + 0.18f * resonancePulse : 0.0f),
+                0.17f * (float)i, 1.0f, 0.0f);
+        }
     }
 }
 

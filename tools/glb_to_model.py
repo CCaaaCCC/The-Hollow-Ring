@@ -320,9 +320,16 @@ def bake_matrix(groups, target_height=TARGET_HEIGHT):
 
 
 def apply_bake(groups, B):
+    # B mirrors X (right-handed glTF -> left-handed game); flip the triangle
+    # winding so faces stay outward-facing under D3D12_CULL_MODE_BACK.
+    flip = (B[0][0] * (B[1][1] * B[2][2] - B[1][2] * B[2][1])
+            - B[0][1] * (B[1][0] * B[2][2] - B[1][2] * B[2][0])
+            + B[0][2] * (B[1][0] * B[2][1] - B[1][1] * B[2][0])) < 0.0
     for grp in groups:
         grp['verts'] = [(transform_point(B, p), normalize((-n[0], n[1], n[2])))
                         for (p, n) in grp['verts']]
+        if flip:
+            grp['tris'] = [(a, c, b) for (a, b, c) in grp['tris']]
 
 
 def merge_groups(groups):

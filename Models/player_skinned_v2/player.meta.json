@@ -1,0 +1,128 @@
+{
+  "asset": "knight",
+  "groups": [
+    {
+      "file": "player_00.txt",
+      "material": "steel",
+      "triangles": 1008,
+      "vertices": 1747
+    },
+    {
+      "file": "player_01.txt",
+      "material": "steelDark",
+      "triangles": 744,
+      "vertices": 1420
+    },
+    {
+      "file": "player_02.txt",
+      "material": "gold",
+      "triangles": 348,
+      "vertices": 738
+    },
+    {
+      "file": "player_03.txt",
+      "material": "blade",
+      "triangles": 10,
+      "vertices": 20
+    },
+    {
+      "file": "player_04.txt",
+      "material": "cloth",
+      "triangles": 364,
+      "vertices": 339
+    },
+    {
+      "file": "player_05.txt",
+      "material": "leather",
+      "triangles": 156,
+      "vertices": 326
+    },
+    {
+      "file": "player_06.txt",
+      "material": "void",
+      "triangles": 12,
+      "vertices": 24
+    }
+  ],
+  "materials": {
+    "blade": {
+      "emissive": 0.0,
+      "rgb": [
+        0.75,
+        0.78,
+        0.83
+      ],
+      "roughness": 0.3,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "cloth": {
+      "emissive": 0.0,
+      "rgb": [
+        0.38,
+        0.085,
+        0.075
+      ],
+      "roughness": 0.88,
+      "surface": 16,
+      "tex": "cloth_detail"
+    },
+    "gold": {
+      "emissive": 0.0,
+      "rgb": [
+        0.66,
+        0.5,
+        0.2
+      ],
+      "roughness": 0.38,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "leather": {
+      "emissive": 0.0,
+      "rgb": [
+        0.22,
+        0.15,
+        0.1
+      ],
+      "roughness": 0.9,
+      "surface": 16,
+      "tex": "cloth_detail"
+    },
+    "steel": {
+      "emissive": 0.0,
+      "rgb": [
+        0.42,
+        0.45,
+        0.52
+      ],
+      "roughness": 0.45,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "steelDark": {
+      "emissive": 0.0,
+      "rgb": [
+        0.17,
+        0.18,
+        0.21
+      ],
+      "roughness": 0.55,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "void": {
+      "emissive": 0.0,
+      "rgb": [
+        0.02,
+        0.02,
+        0.025
+      ],
+      "roughness": 1.0,
+      "surface": 0,
+      "tex": null
+    }
+  },
+  "prefix": "player",
+  "skinned": true
+}

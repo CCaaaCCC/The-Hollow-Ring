@@ -1,0 +1,6 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+boss_00.txt 0.520 0.490 0.400 0.780 surface=15 tex=bone_detail
+boss_01.txt 0.170 0.160 0.140 0.880 surface=15 tex=bone_detail
+boss_02.txt 0.620 0.470 0.180 0.400 surface=14 tex=metal_detail
+boss_03.txt 0.950 0.160 0.300 0.250 surface=0 emissive=2.40 tex=crystal_detail
+boss_04.txt 0.110 0.050 0.090 0.940 surface=16 tex=cloth_detail

@@ -1,0 +1,26 @@
+{
+  "asset": "skull",
+  "groups": [
+    {
+      "file": "skull_00.txt",
+      "material": "bone",
+      "triangles": 3756,
+      "vertices": 2152
+    }
+  ],
+  "materials": {
+    "bone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.55,
+        0.52,
+        0.42
+      ],
+      "roughness": 0.8,
+      "surface": 15,
+      "tex": "bone_detail"
+    }
+  },
+  "prefix": "skull",
+  "skinned": false
+}

@@ -1,0 +1,77 @@
+{
+  "asset": "ritual_pylon",
+  "groups": [
+    {
+      "file": "ritual_pylon_00.txt",
+      "material": "stone",
+      "triangles": 116,
+      "vertices": 240
+    },
+    {
+      "file": "ritual_pylon_01.txt",
+      "material": "stoneLight",
+      "triangles": 100,
+      "vertices": 216
+    },
+    {
+      "file": "ritual_pylon_02.txt",
+      "material": "rune",
+      "triangles": 72,
+      "vertices": 144
+    },
+    {
+      "file": "ritual_pylon_03.txt",
+      "material": "crystal",
+      "triangles": 60,
+      "vertices": 124
+    }
+  ],
+  "materials": {
+    "crystal": {
+      "emissive": 2.2,
+      "rgb": [
+        0.35,
+        0.9,
+        0.95
+      ],
+      "roughness": 0.25,
+      "surface": 0,
+      "tex": "crystal_detail"
+    },
+    "rune": {
+      "emissive": 1.6,
+      "rgb": [
+        0.1,
+        0.35,
+        0.4
+      ],
+      "roughness": 0.5,
+      "surface": 0,
+      "tex": "rune_detail"
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.115,
+        0.12,
+        0.14
+      ],
+      "roughness": 0.92,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "stoneLight": {
+      "emissive": 0.0,
+      "rgb": [
+        0.22,
+        0.225,
+        0.25
+      ],
+      "roughness": 0.86,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "ritual_pylon",
+  "skinned": false
+}

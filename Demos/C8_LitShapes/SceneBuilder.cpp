@@ -1,6 +1,8 @@
 #include "LitShapesApp.h"
 #include "AppInternal.h"
 
+#include "DirectXTK12/Inc/WICTextureLoader.h"
+
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -19,6 +21,52 @@ using namespace DirectX;
 using namespace DirectX::PackedVector;
 using namespace appdetail;
 
+// S1: stage a modulation texture with WIC inside the upload batch window.
+// Missing/corrupt files are non-fatal and keep SrvIndex 0 (no texture).
+void LitShapesApp::LoadTextureSet(const std::string& name)
+{
+    if (name.empty() || mTextureSets.count(name) != 0)
+        return;
+
+    TextureSrv srv;
+    const std::string path = "Textures/" + name + ".png";
+    if (std::filesystem::exists(path))
+    {
+        const std::wstring widePath = AnsiToWString(path);
+        ComPtr<ID3D12Resource> resource;
+        const HRESULT hr = DirectX::CreateWICTextureFromFile(
+            md3dDevice.Get(), *mUploadBatch.get(), widePath.c_str(),
+            &resource, /*generateMips*/ true);
+        if (SUCCEEDED(hr) && resource != nullptr)
+            srv.Resource = resource;
+    }
+    mTextureSets[name] = std::move(srv);
+}
+
+void LitShapesApp::RegisterTextureSrvs()
+{
+    CbvSrvUavHeap& heap = CbvSrvUavHeap::Get();
+    for (auto& entry : mTextureSets)
+    {
+        TextureSrv& srv = entry.second;
+        if (srv.Resource == nullptr || srv.SrvIndex != 0)
+            continue;
+
+        srv.SrvIndex = heap.NextFreeIndex();
+        const D3D12_RESOURCE_DESC desc = srv.Resource->GetDesc();
+        CreateSrv2d(md3dDevice.Get(), srv.Resource.Get(), desc.Format,
+                    desc.MipLevels, heap.CpuHandle(srv.SrvIndex));
+    }
+}
+
+int LitShapesApp::TextureIndexFor(const std::string& name) const
+{
+    if (name.empty())
+        return 0;
+    const auto it = mTextureSets.find(name);
+    return it != mTextureSets.end() ? (int)it->second.SrvIndex : 0;
+}
+
 void LitShapesApp::BuildMaterials()
 {
     int materialIndex = 0;
@@ -27,7 +75,9 @@ void LitShapesApp::BuildMaterials()
                            const XMFLOAT4& diffuse,
                            const XMFLOAT3& fresnel,
                            float roughness,
-                           int surfaceType = 0)
+                           int surfaceType = 0,
+                           float emissive = 0.0f,
+                           int albedoBindlessIndex = 0)
     {
         auto material = std::make_unique<Material>();
         material->Name = name;
@@ -36,6 +86,8 @@ void LitShapesApp::BuildMaterials()
         material->FresnelR0 = fresnel;
         material->Roughness = roughness;
         material->SurfaceType = surfaceType;
+        material->EmissiveStrength = emissive;
+        material->AlbedoBindlessIndex = albedoBindlessIndex;
         material->NumFramesDirty = gNumFrameResources;
         mMaterials[name] = std::move(material);
     };
@@ -107,13 +159,22 @@ void LitShapesApp::BuildMaterials()
                 XMFLOAT3(0.20f, 0.80f, 1.0f), 0.40f);
     addMaterial("pylonScorch", XMFLOAT4(0.055f, 0.050f, 0.045f, 1.0f),
                 XMFLOAT3(0.0f, 0.0f, 0.0f), 1.0f);
+    // S4: unlit white source for additive ground glow pools (tint via FxParams.z).
+    addMaterial("fxGlow", XMFLOAT4(1.0f, 1.0f, 1.0f, 1.0f),
+                XMFLOAT3(0.0f, 0.0f, 0.0f), 1.0f);
 
-    // One material per colour group of the loaded player model.
+    // One material per colour group of the loaded player model. S1: manifest
+    // metadata (surface/emissive/tex) wins; old 5-column models keep metal.
     for (size_t i = 0; i < mPlayerParts.size(); ++i)
     {
+        const TxtModelPart& part = mPlayerParts[i];
         const std::string name = "playerPart" + std::to_string(i);
-        addMaterial(name, mPlayerParts[i].DiffuseAlbedo,
-                    XMFLOAT3(0.05f, 0.05f, 0.05f), mPlayerParts[i].Roughness, 14);
+        const int surface = part.SurfaceType >= 0 ? part.SurfaceType : 14;
+        const float emissive = part.Emissive > 0.0f ? part.Emissive : 0.0f;
+        const int texIndex = part.TextureSet.empty() ? 0 : TextureIndexFor(part.TextureSet);
+        addMaterial(name, part.DiffuseAlbedo,
+                    XMFLOAT3(0.05f, 0.05f, 0.05f), part.Roughness,
+                    surface, emissive, texIndex);
         mPlayerPartMats.push_back(mMaterials[name].get());
     }
 
@@ -131,13 +192,19 @@ void LitShapesApp::BuildMaterials()
 
     auto addModelMaterials = [&](const std::string& setName, PropSet& set)
     {
-        const int surface = surfaceTypeFor(setName);
+        const int fallbackSurface = surfaceTypeFor(setName);
         for (size_t i = 0; i < set.Parts.size(); ++i)
         {
+            const TxtModelPart& part = set.Parts[i];
             const std::string name = setName + "_part" + std::to_string(i);
-            addMaterial(name, set.Parts[i].DiffuseAlbedo,
-                        XMFLOAT3(0.05f, 0.05f, 0.05f), set.Parts[i].Roughness,
-                        surface);
+            const int surface = part.SurfaceType >= 0 ? part.SurfaceType : fallbackSurface;
+            const float emissive = part.Emissive > 0.0f ? part.Emissive : 0.0f;
+            const int texIndex = part.TextureSet.empty() ? 0 : TextureIndexFor(part.TextureSet);
+            const XMFLOAT3 fresnel = emissive > 0.0f
+                ? XMFLOAT3(1.0f, 1.0f, 1.0f)
+                : XMFLOAT3(0.05f, 0.05f, 0.05f);
+            addMaterial(name, part.DiffuseAlbedo, fresnel, part.Roughness,
+                        surface, emissive, texIndex);
             set.Mats.push_back(mMaterials[name].get());
         }
     };
@@ -147,33 +214,44 @@ void LitShapesApp::BuildMaterials()
     addModelMaterials("zombie", mZombieModel);
 
     // Warden/lich groups use material details chosen per colour group (metal
-    // armour, cloth robes, bone): glow groups are drawn as emissive FX parts.
+    // armour, cloth robes, bone). S1: explicit emissive metadata drives the
+    // BasicLit emissive term; models without metadata keep the IsGlowPart FX
+    // heuristic and stay on the FX layer.
     auto addNewEnemyMaterials = [&](const std::string& setName, PropSet& set)
     {
         for (size_t i = 0; i < set.Parts.size(); ++i)
         {
             const TxtModelPart& part = set.Parts[i];
             const std::string name = setName + "_part" + std::to_string(i);
-            const bool glow = IsGlowPart(part);
-            addMaterial(name, part.DiffuseAlbedo,
-                        glow ? XMFLOAT3(1.0f, 1.0f, 1.0f)
-                             : XMFLOAT3(0.05f, 0.05f, 0.05f),
-                        part.Roughness,
-                        glow ? 0 : DetailSurfaceForPart(part, setName));
+            const bool legacyGlow = part.SurfaceType < 0 && part.Emissive <= 0.0f &&
+                                    IsGlowPart(part);
+            const bool emissivePart = part.Emissive > 0.0f;
+            const int surface = part.SurfaceType >= 0 ? part.SurfaceType
+                : (legacyGlow ? 0 : DetailSurfaceForPart(part, setName));
+            const float emissive = emissivePart ? part.Emissive : 0.0f;
+            const int texIndex = part.TextureSet.empty() ? 0 : TextureIndexFor(part.TextureSet);
+            const XMFLOAT3 fresnel = (legacyGlow || emissivePart)
+                ? XMFLOAT3(1.0f, 1.0f, 1.0f)
+                : XMFLOAT3(0.05f, 0.05f, 0.05f);
+            addMaterial(name, part.DiffuseAlbedo, fresnel, part.Roughness,
+                        surface, emissive, texIndex);
             set.Mats.push_back(mMaterials[name].get());
         }
     };
     addNewEnemyMaterials("warden", mWardenModel);
+    addNewEnemyMaterials("wardenSkinned", mWardenSkinnedModel);
     addNewEnemyMaterials("lich", mLichModel);
     addNewEnemyMaterials("boss", mBossModel);
 
-    // Boss phase cores and its crimson fire.
+    // Boss phase cores and its crimson fire. S4 moves the core onto BasicLit
+    // self-emissive, so the phase materials carry an emissive strength too.
+    const int crystalTex = TextureIndexFor("crystal_detail");
     addMaterial("bossCore1", XMFLOAT4(0.95f, 0.16f, 0.30f, 1.0f),
-                XMFLOAT3(1.0f, 0.2f, 0.35f), 0.25f);
+                XMFLOAT3(1.0f, 0.2f, 0.35f), 0.25f, 0, 2.4f, crystalTex);
     addMaterial("bossCore2", XMFLOAT4(0.80f, 0.20f, 0.95f, 1.0f),
-                XMFLOAT3(0.9f, 0.25f, 1.0f), 0.25f);
+                XMFLOAT3(0.9f, 0.25f, 1.0f), 0.25f, 0, 2.4f, crystalTex);
     addMaterial("bossCore3", XMFLOAT4(0.65f, 0.85f, 1.00f, 1.0f),
-                XMFLOAT3(0.7f, 0.9f, 1.0f), 0.25f);
+                XMFLOAT3(0.7f, 0.9f, 1.0f), 0.25f, 0, 2.4f, crystalTex);
     addMaterial("bossFire", XMFLOAT4(0.95f, 0.20f, 0.45f, 1.0f),
                 XMFLOAT3(1.0f, 0.25f, 0.45f), 0.25f);
     addMaterial("bossHalo", XMFLOAT4(0.70f, 0.10f, 0.85f, 1.0f),
@@ -433,12 +511,24 @@ void LitShapesApp::BuildGraveyard()
             AddStaticCollider(spot.x, spot.y, mPropTuning.Obelisk);
     }
 
+    mLanternPositions.clear();
+    mLanternGlows.clear();
     for (int i = 0; i < 6; ++i)
     {
         const XMFLOAT2 spot = pickSpot(24.0f, 40.0f, 3.0f);
         if (placeProp("lantern", spot, randomRange(0.0f, TwoPi),
                       randomRange(0.9f, 1.1f), 0.0f))
+        {
             AddStaticCollider(spot.x, spot.y, mPropTuning.Lantern);
+            mLanternPositions.push_back(spot);
+            // S4: soft additive warm pool on the ground under each lantern.
+            RenderItem* glow = AddRenderItem(RenderLayer::FxAdditive,
+                mMaterials["fxGlow"].get(), shapeGeo, shapeGeo->DrawArgs["quad"], true);
+            glow->FxType = 13;
+            glow->FxParams = XMFLOAT4(0.20f, 0.13f * (float)mLanternGlows.size(),
+                                      0.0f, 0.0f);
+            mLanternGlows.push_back(glow);
+        }
     }
 
     // Grave mounds.
@@ -579,6 +669,15 @@ void LitShapesApp::BuildPylons()
                             XMMatrixRotationX(XM_PIDIV2) *
                             XMMatrixTranslation(0.0f, 0.016f, 0.0f);
         StoreWorld(actor.Scorch, actor.ScorchLocal * XMMatrixTranslation(px, 0.0f, pz));
+
+        // S4: soft cyan pool of light on the ground under each living pylon.
+        actor.GroundGlow = AddRenderItem(RenderLayer::FxAdditive, mMaterials["fxGlow"].get(),
+                                         shapeGeo, shapeGeo->DrawArgs["quad"], false);
+        actor.GroundGlow->FxType = 13;
+        actor.GroundGlow->FxParams = XMFLOAT4(0.25f, 0.17f * (float)i, 1.0f, 0.0f);
+        StoreWorld(actor.GroundGlow, XMMatrixScaling(7.0f, 7.0f, 1.0f) *
+                                      XMMatrixRotationX(XM_PIDIV2) *
+                                      XMMatrixTranslation(px, 0.021f, pz));
     }
 }
 

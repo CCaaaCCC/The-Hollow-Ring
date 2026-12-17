@@ -53,6 +53,12 @@ struct TxtModelPart
     std::unique_ptr<MeshGeometry> Geometry;
     DirectX::XMFLOAT4 DiffuseAlbedo = { 0.5f, 0.5f, 0.5f, 1.0f };
     float Roughness = 0.6f;
+
+    // S1 optional manifest columns: <file> r g b roughness [surface=] [emissive=] [tex=].
+    // Defaults keep old 5-column manifests on the legacy heuristic path.
+    int SurfaceType = -1;
+    float Emissive = 0.0f;
+    std::string TextureSet;
 };
 
 // Vertex layout for GPU skinning: position, normal, three bone weights and
@@ -222,10 +228,10 @@ struct Material
     // Index into material buffer.
     int MatIndex = -1;
 
-    // For bindless texturing.
-    int AlbedoBindlessIndex = -1;
-    int NormalBindlessIndex = -1;
-    int GlossHeightAoBindlessIndex = -1;
+    // For bindless texturing (0 = no texture; index 0 is reserved).
+    int AlbedoBindlessIndex = 0;
+    int NormalBindlessIndex = 0;
+    int GlossHeightAoBindlessIndex = 0;
 
     // Dirty flag indicating the material has changed and we need to update the buffer.
     // Because we have a material buffer for each FrameResource, we have to apply the
@@ -243,6 +249,9 @@ struct Material
     // Procedural surface family consumed by BasicLit (12 stone, 13 wood,
     // 14 metal, 15 bone, 16 cloth). Copied into RenderItem::FxType.
     int SurfaceType = 0;
+
+    // S1: BasicLit self-emissive strength (0 disables the emissive term).
+    float EmissiveStrength = 0.0f;
 
     // Used in ray tracing demos only.
     float TransparencyWeight = 0.0f;

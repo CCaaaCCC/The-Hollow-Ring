@@ -1,0 +1,43 @@
+{
+  "asset": "headstone_b",
+  "groups": [
+    {
+      "file": "headstone_b_00.txt",
+      "material": "stone",
+      "triangles": 156,
+      "vertices": 330
+    },
+    {
+      "file": "headstone_b_01.txt",
+      "material": "inset",
+      "triangles": 36,
+      "vertices": 72
+    }
+  ],
+  "materials": {
+    "inset": {
+      "emissive": 0.0,
+      "rgb": [
+        0.085,
+        0.088,
+        0.1
+      ],
+      "roughness": 0.95,
+      "surface": 0,
+      "tex": null
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.285,
+        0.29,
+        0.325
+      ],
+      "roughness": 0.88,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "headstone_b",
+  "skinned": false
+}

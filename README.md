@@ -2,9 +2,9 @@
 
 一个基于 DirectX 12 的恐怖动作生存小游戏原型。玩家是一名持剑骑士，可以探索整座荒野墓园：左键 / `J` 挥剑近战，右键 / `K` 发射魂火弹；骷髅与僵尸都拥有生命值、可被击杀并计入分数。墓园中散落着 4–6 根仪式柱，靠近会触发守卫波次；每摧毁一根**非最终柱子**会打开一次**三选一魂火商店**，用击杀掉落的魂火碎片购买强化。全部柱子摧毁后，终局 **Boss「THE HOLLOW KING」** 从仪式环中升起，击败它才算通关。骷髅会环绕、蓄力并发射火球，随存活时间增至最多 6 个；死者会从土里爬起，化作 0–3 只追击的僵尸（Risen），被击杀后经过补员延迟重新爬出。除普通敌人外，墓园里还会出现**墓卫**（蓄力后直线冲锋的重甲精英）与**巫妖**（保持距离、投放诅咒法阵并发射可弹反鬼火弹的悬浮施法者）。玩家按 Shift 可以魂火冲刺，短暂无敌并拉开距离；按住 `Q` 可以格挡正面火球并弹反；魂火槽满后按 `E` 释放魂火新星。启动菜单可选择 RELAXED / STANDARD / NIGHTMARE 三档难度并开始游戏，各档有独立的最佳分数与最佳通关时间。场景有 120 秒一轮的昼夜更替：白天骷髅攻击节奏变慢并变得半透明，僵尸也会减速；夜晚恢复凶性。玩家初始有 3 点生命；生命归零后结束本局（可通过商店强化提高生命上限），分数由存活时间、击杀和破柱奖励组成。
 
-项目源自 Frank Luna《Introduction to 3D Game Programming with DirectX 12》风格的示例框架，`Common/` 是可复用的应用与渲染基础设施，`Demos/C8_LitShapes/` 是当前完整游戏。除骷髅沿用书例资源 `Models/skull.txt` 外，玩家骑士、僵尸、墓卫、巫妖、Boss、仪式柱与全部墓园道具（墓碑、十字架、枯树、陵墓、铁栅栏、方尖碑、石灯笼、仪式石柱）均由 `tools/blender_assets.py` 在 Blender 中程序化建模，仓库不依赖任何外部美术下载。
+项目源自 Frank Luna《Introduction to 3D Game Programming with DirectX 12》风格的示例框架，`Common/` 是可复用的应用与渲染基础设施，`Demos/C8_LitShapes/` 是当前完整游戏。当前运行时优先加载项目自有新管线 `tools/gothic_assets.py`（numpy，无需 Blender）生成的哥特风资产：骷髅（`Models/skull/`）、骑士（`Models/player_skinned_v2/`）、蒙皮墓卫（`Models/warden_skinned/`）、僵尸/巫妖/Boss（`*_v2`）与全部墓园道具（`props/*_v2`），并配合 `tools/gen_textures.py` 生成的 7 张程序化调制贴图；旧 Blender 管线（`tools/blender_assets.py` + `tools/glb_to_model.py`）生成的资产及书例骷髅 `Models/skull.txt` 保留为“缺失即回退”路径，仓库不依赖任何外部美术下载。
 
-更具体的开发规范、构建命令和回归流程见 [AGENTS.md](AGENTS.md)。
+更具体的开发规范、构建命令和回归流程见 [AGENTS.md](AGENTS.md)；资产来源/许可与回退说明见 [Models/SOURCES.md](Models/SOURCES.md)；性能、画面与回退测试记录见 [docs/PERF_LOG.md](docs/PERF_LOG.md)；SSAO 评估见 [docs/SSAO_EVALUATION.md](docs/SSAO_EVALUATION.md)。
 
 ---
 
@@ -30,7 +30,7 @@ LitShapes_debug64.exe
 
 输出文件为 `bin\LitShapes_debug64.exe`。
 
-> 所有 Shader、模型和 Agility SDK 路径都是相对路径。从其它工作目录启动会找不到 `Shaders\...`、`Models\skull.txt` 或 `D3D12\D3D12Core.dll`。
+> 所有 Shader、模型、贴图和 Agility SDK 路径都是相对路径。从其它工作目录启动会找不到 `Shaders\...`、`Models\...`、`Textures\...` 或 `D3D12\D3D12Core.dll`。
 
 ### Visual Studio 构建
 
@@ -218,14 +218,14 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 
 ### 墓卫与巫妖（M5）
 
-**墓卫**（`Models/warden/`，3.66 米重甲精英）在 STANDARD 20 秒后出现，45 秒后保持 1 只、75 秒后 2 只；NIGHTMARE 更快更密，RELAXED 更少更晚。
+**墓卫**（优先 `Models/warden_skinned/` 蒙皮模型，约 3.7 米重甲精英；缺失时回退静态 `Models/warden/`）在 STANDARD 20 秒后出现，45 秒后保持 1 只、75 秒后 2 只；NIGHTMARE 更快更密，RELAXED 更少更晚。
 
 - 行为：`Stalk` 保持 5–9 米并绕行 → `Windup` 0.7 秒（地面出现 14.5 米冲锋预警条，匹配 14.4 米真实行程）→ `Charge` 16 米/秒直线冲刺最多 0.9 秒 → `Recover` 1.2 秒硬直。
 - 冲锋命中造成 1 点伤害并沿冲锋方向强击退；格挡**不能**抵消冲锋，只能侧移或冲刺躲开。
 - 撞到墓碑/陵墓/石柱等碰撞体会提前结束冲锋并进入更长硬直（1.7 秒 + 额外冷却），可主动利用地形。
 - 可被近战、魂火弹、弹反火球与魂火新星伤害；击杀 +80 分。
 
-**巫妖**（`Models/lich/`，2.66 米悬浮施法者）在 STANDARD 45 秒后出现 1 只，105 秒后 2 只。
+**巫妖**（优先 `Models/lich_v2/`，缺失时回退静态 `Models/lich/`，2.66 米悬浮施法者）在 STANDARD 45 秒后出现 1 只，105 秒后 2 只。
 
 - 行为：保持 13–20 米的距离，被逼近时后撤，并在中距离缓慢横移。
 - 每 4.5 秒在玩家当前位置（带 0.35 秒提前量）投放诅咒法阵：1.4 秒预警后生效 4 秒，半径 3.2 米；圈内玩家移速 ×0.55 且无法冲刺，不造成伤害。
@@ -317,10 +317,10 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 │  └─ C8_LitShapes/
 │     ├─ LitShapesApp.h         游戏类声明（成员、池、调参结构体）
 │     ├─ LitShapesApp.cpp       入口：WinMain、Initialize、每帧 Update/Draw
-│     ├─ AppInternal.h          拆分后的内部共享助手（噪声/发光分组识别/UI 缩放/名称表）
+│     ├─ AppInternal.h          拆分后的内部共享助手（噪声/旧模型发光分组启发式/UI 缩放/名称表）
 │     ├─ Pipeline.cpp           根签名、PSO、Shader/输入布局、FrameResource、描述符堆
 │     ├─ PostProcess.cpp        HDR 离屏目标、Bloom、合成、阴影贴图、画质档、GPU 计时
-│     ├─ SceneBuilder.cpp       材质、竞技场、墓园、天穹、仪式柱落位、模型实例与碰撞体
+│     ├─ SceneBuilder.cpp       材质（含 manifest 元数据与贴图映射）、竞技场、墓园、天穹、仪式柱落位、模型实例与碰撞体
 │     ├─ RenderPools.cpp        所有渲染池构建与实例化绘制
 │     ├─ VisualSync.cpp         相机、输入、per-object/材质/PassCB 上传、玩家与天空同步
 │     ├─ ActorVisuals.cpp       敌人/投射物/仪式柱/特效的可视同步与拖尾粒子
@@ -335,23 +335,35 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 │     └─ packages/              Microsoft.Direct3D.D3D12 NuGet 包
 ├─ External/                    DirectXTK12、Dear ImGui、DXC（不要修改）
 ├─ Models/
-│  ├─ skull.txt                 骷髅模型（书例资源）
-│  ├─ player/                   玩家骑士静态回退模型（Blender 生成，7 个色组 + manifest.txt）
-│  ├─ player_skinned/           玩家骑士骨骼蒙皮模型 + player_rig.txt（6 个动画片段）
-│  ├─ zombie/                   僵尸（Blender 生成，4 个色组 + manifest.txt）
-│  ├─ warden/                   墓卫（Blender 生成，5 个色组 + manifest.txt）
-│  ├─ lich/                     巫妖（Blender 生成，5 个色组 + manifest.txt）
-│  ├─ boss/                     Boss（Blender 生成，5 个色组；已接入终局战）
-│  ├─ props/                    墓园道具（每类一个目录：headstone_a、tree、crypt…）
+│  ├─ skull/                    哥特骷髅 V2（skull_00.txt，3,756 面；运行时优先）
+│  ├─ skull.txt                 书例骷髅高模（60,339 面；新骷髅缺失时回退，永不修改）
+│  ├─ player_skinned_v2/        骑士 V2 蒙皮模型 + player_rig.txt（25 骨 / 9 片段；运行时优先）
+│  ├─ player_skinned/           骑士 V1 蒙皮回退（22 骨 / 6 片段）
+│  ├─ player/                   玩家骑士静态回退模型（7 个色组 + manifest.txt）
+│  ├─ zombie_v2/ lich_v2/ boss_v2/  敌人 V2 静态模型（运行时优先，带材质元数据）
+│  ├─ warden_skinned/           墓卫蒙皮模型 + warden_rig.txt（24 骨 / 7 片段；运行时优先）
+│  ├─ zombie/ warden/ lich/ boss/   旧静态回退模型
+│  ├─ props/                    墓园道具（每类含旧目录与 *_v2 目录：headstone_a、tree、crypt…）
 │  ├─ car.txt / *.m3d           书例旧资产（当前构建未复制、运行时未引用）
-│  └─ src/                      外部与 Blender 原始文件（.glb 存档，含旧骑士参考）
+│  ├─ src/                      外部与 Blender 原始文件（.glb 存档，含旧骑士参考）
+│  └─ SOURCES.md                资产来源/许可与回退说明
+├─ Textures/                    程序化调制贴图（7 张 *_detail.png；构建同步到 bin\Textures\）
 ├─ Shaders/                     C++/HLSL 共享结构、光照和游戏效果
 ├─ tools/
-│  ├─ blender_assets.py         Blender 程序化建模 + 预览渲染脚本
-│  ├─ glb_to_model.py           GLB → 项目文本模型的转换脚本
+│  ├─ gothic_assets.py          新资产管线入口（numpy 直出文本模型 / rig / manifest）
+│  ├─ gothic_core.py            几何、SDF、法线、绕序定向、文本格式写出
+│  ├─ gothic_models.py          17 个资产定义（骷髅/骑士/墓卫/僵尸/巫妖/Boss/道具）
+│  ├─ gen_textures.py           程序化可平铺调制贴图
+│  ├─ model_stats.py            只读校验（面数/骨数/片段/权重/绕序/格式）
+│  ├─ gothic_preview.py         软件光栅预览（含蒙皮姿态与背面剔除）
+│  ├─ blender_assets.py         旧 Blender 程序化建模 + 预览渲染脚本
+│  ├─ glb_to_model.py           旧 GLB → 项目文本模型的转换脚本
 │  └─ run_selftest.bat          3 档 × 3 种子无头回归矩阵
-├─ docs/archive/                历史审查、计划与设计记录（非当前规范）
-├─ bin/                         运行时目录：exe、Shader、模型、Agility SDK DLL
+├─ docs/
+│  ├─ PERF_LOG.md               性能/画面基线、各阶段数据与回退测试记录
+│  ├─ SSAO_EVALUATION.md        SSAO 可行性评估（结论 no-go）
+│  └─ archive/                  历史审查、计划与评审记录（非当前规范）
+├─ bin/                         运行时目录：exe、Shader、模型、贴图、Agility SDK DLL
 ├─ build_C8.bat
 ├─ fix_toolset.ps1
 ├─ AGENTS.md                     AI 与开发者共同遵循的项目规范
@@ -363,12 +375,13 @@ powershell -ExecutionPolicy Bypass -File fix_toolset.ps1 -Toolset v143
 `build_C8.bat` 会把以下资源放入 `bin\`：
 
 - 全部 `Shaders/*.hlsl` 与 `*.h` → `bin\Shaders\`
-- `Models/skull.txt` → `bin\Models\`
-- `Models/player/*.txt`（骑士模型分组与 `manifest.txt`）→ `bin\Models\player\`
-- `Models/player_skinned/*.txt`（蒙皮骑士 + `player_rig.txt`）→ `bin\Models\player_skinned\`
-- `Models/zombie/*.txt` → `bin\Models\zombie\`
-- `Models/warden/*.txt`、`Models/lich/*.txt`、`Models/boss/*.txt` → `bin\Models\{warden,lich,boss}\`
-- `Models/props/**`（每种道具一个子目录）→ `bin\Models\props\`
+- `Models/skull.txt` → `bin\Models\`；`Models/skull/*.txt` → `bin\Models\skull\`
+- `Models/player/*.txt` → `bin\Models\player\`
+- `Models/player_skinned/*.txt`、`Models/player_skinned_v2/*.txt` → `bin\Models\player_skinned\`、`bin\Models\player_skinned_v2\`
+- `Models/zombie/*.txt`、`Models/zombie_v2/*.txt` → 对应目录
+- `Models/warden/*.txt`、`Models/warden_skinned/*.txt`、`Models/lich/*.txt`、`Models/lich_v2/*.txt`、`Models/boss/*.txt`、`Models/boss_v2/*.txt` → 对应目录
+- `Models/props/**`（每种道具一个子目录，含全部 `*_v2`）→ `bin\Models\props\`
+- `Textures/*.png` → `bin\Textures\`
 - `dxcompiler.dll`、`dxil.dll` → `bin\`
 - `D3D12Core.dll`、`d3d12SDKLayers.dll` → `bin\D3D12\`
 
@@ -390,8 +403,8 @@ D3D12SDKPath    = ".\\D3D12\\"
 - `Common/`：窗口、设备、命令队列、描述符堆、上传批次、几何生成、模型解析、ImGui 接入等公共能力。
 - `Demos/C8_LitShapes/`：本游戏的全部逻辑与渲染整合。
 - `Shaders/SharedTypes.h`：C++ 与 HLSL 共用的唯一结构布局来源。
-- `Shaders/BasicLit.hlsl`：受光照的场景物体、程序化地面砖缝/泥土、逐实例透明度（白天骷髅淡出）和距离雾。
-- `Shaders/GameFX.hlsl`：无光照效果，包括火球核心、光晕、拖尾、蓄力、预警光圈、眼睛、幽魂轮廓、挥剑弧光（`FX_SLASH`）和程序化天穹（`FX_SKY`）。
+- `Shaders/BasicLit.hlsl`：受光照的场景物体、表面族 10–18 程序化细节（地砖/泥土/石/木/金属/骨/布/锈铁/黑曜石）、三平面调制贴图、自发光、逐实例透明度（白天骷髅淡出）和距离雾。
+- `Shaders/GameFX.hlsl`：无光照效果（`FX_FIRE_CORE` 到 `FX_GROUND_GLOW` 共 14 种），包括火球核心、光晕、拖尾、蓄力、预警光圈、眼睛、幽魂轮廓、挥剑弧光（`FX_SLASH`）、地面光斑（`FX_GROUND_GLOW`）和程序化天穹（`FX_SKY`）。
 - `External/`：第三方源码，保持原样。
 
 ### 游戏逻辑与渲染分离
@@ -412,7 +425,7 @@ D3D12SDKPath    = ".\\D3D12\\"
 - 昼夜计时 `mDayTime` 与 `GetDaylightFactor()`，以及白天对蓄力/冷却/发射间隔和僵尸速度的削弱
 - 生命、无敌、分数和游戏事件
 
-渲染与操作系统事件只读取 `SurvivalGame` 的公开状态，并通过事件与音效同步：
+渲染与操作系统事件只读取 `SurvivalGame` 的公开状态，并通过事件与音效同步（以下为节选，完整列表见 `SurvivalGame.h` 的 `EventType`）：
 
 ```text
 ChargeStarted / FireballFired / PlayerHit / PlayerDied / ChargeCancelled /
@@ -441,16 +454,16 @@ PylonDamaged / PylonDestroyed / GuardTriggered / VictoryReached
 阴影 depth-only pass → 天空 → Opaque → Skinned → 骷髅实例 → FxOpaque → FxAdditive → HDR/Bloom 后处理 → ImGui
 ```
 
-天空单独占一个 `RenderLayer::Sky` 层并位于阴影 pass 之后先绘制，因此半透明骷髅可以正确叠加在天空之上；蒙皮玩家只在启用 GPU 蒙皮时绘制，后处理把 HDR 离屏场景 + Bloom 合成到交换链，ImGui 最后直接绘制到后缓冲。
+天空单独占一个 `RenderLayer::Sky` 层并位于阴影 pass 之后先绘制，因此半透明骷髅可以正确叠加在天空之上；`RenderLayer::Skinned` 层可同时包含玩家与多只蒙皮墓卫，`DrawRenderItems()` 为每个 `UsesBones` 部件逐项绑定它当帧的骨骼常量缓冲（`SkinnedCB`，每演员一份，随 `GraphicsMemory` 帧生命周期回收）；不透明与蒙皮绘制都先用 `SubmeshGeometry::Bounds` 做 CPU 视锥剔除（阴影通道用光源视锥）。后处理把 HDR 离屏场景 + Bloom 合成到交换链，ImGui 最后直接绘制到后缓冲。
 
 ### 渲染资源池
 
 游戏在初始化时一次性创建所有 `RenderItem`，运行中只更新可见性和世界矩阵：
 
-- 玩家骑士的 7 个颜色分组（优先加载 `Models/player_skinned/manifest.txt`，失败时回退到 `Models/player/manifest.txt`）
+- 玩家骑士的 7 个颜色分组（优先 `Models/player_skinned_v2/`，失败回退 `player_skinned/` → `player/` → 幽灵）
 - 跟随玩家的幽火核心与光晕
-- 3 个僵尸演员（每个含模型色组部件 + 2 个 FX 眼睛；模型缺失时回退为盒/球简模）
-- 3 个墓卫演员与 2 个巫妖演员（模型色组部件 + 2 个 FX 眼睛；模型缺失时回退为盒/球拼装体）
+- 3 个僵尸演员（每个含模型色组部件 + 2 个 FX 眼睛；优先 `zombie_v2`，模型缺失时回退旧模型 → 盒/球简模）
+- 3 个墓卫演员与 2 个巫妖演员（墓卫优先 `warden_skinned` 蒙皮模型 + 逐演员骨骼 CB，回退静态 `warden/` → 盒/球简模；巫妖优先 `lich_v2`；非蒙皮路径保留 2 个 FX 眼睛）
 - 1 个 Boss 演员（模型色组/核心 + 2 个独立发光眼球；模型缺失时回退为盒/球拼装体）
 - 6 个敌人蓄力球
 - 6 个地面预警光圈
@@ -458,11 +471,12 @@ PylonDamaged / PylonDestroyed / GuardTriggered / VictoryReached
 - 4 个魂火弹核心与 4 个光晕
 - 1 个挥剑弧光 quad（`FX_SLASH`，与 0.4 秒挥剑动画同步）
 - 3 个墓卫冲锋预警条、1 个 Boss 冲锋预警条、1 个 Boss 新星环、1 个格挡护盾弧光、1 个魂火新星环、4 个诅咒法阵、24 个魂火碎片核心与光晕
-- 6 个仪式柱演员：每根含模型色组部件（缺失时回退为石座 + 石柱 + 水晶）、青色水晶发光球、警戒/HP 圈和摧毁后的焦痕
-- 96 个加法混合拖尾（火球橙 / 冲刺与魂火弹青色魂火共用池）
-- 天空穹顶、仪式场地、16 根 Blender 仪式石柱、墓园道具（圆顶/哥特墓碑、凯尔特十字、枯树、陵墓、铁栅栏、方尖碑、石灯笼、坟丘、远山）和装饰骷髅
+- 6 个仪式柱演员：每根含 `ritual_pylon_v2` 模型色组部件（缺失时回退旧模型或石座 + 石柱 + 水晶）、青色水晶发光球、警戒/HP 圈、地面青色光斑和摧毁后的焦痕
+- 96 个加法混合拖尾（火球橙 / 冲刺与魂火弹青色魂火共用池，另承载玩家魂灯余烬）
+- 6 个石灯笼地面暖色光斑（`FX_GROUND_GLOW`）
+- 天空穹顶、仪式场地、16 根仪式石柱、墓园道具（`props/*_v2` 优先，回退旧模型/程序化拼装：圆顶/哥特墓碑、凯尔特十字、枯树、陵墓、铁栅栏、方尖碑、石灯笼、坟丘、远山）和装饰骷髅
 
-Blender 道具通过 `AddModelInstance(type, world)` 落位：同一落点的每个颜色分组各创建一个 `RenderItem` 并共享世界矩阵；模型缺失时墓碑与枯树回退到旧的程序化拼装，其余道具直接跳过，不会崩溃。僵尸演员由 `UpdateZombieVisuals()` 驱动（从地里爬出、行走起伏、朝向平滑、受击眼睛骤亮、死亡下沉与熄灭）。仪式柱不走 `AddModelInstance`，而由 `BuildPylons()` 建立独立演员，便于逐根切换存活/摧毁状态；`UpdatePylonVisuals()` 每帧更新水晶亮度、HP 圈进度和焦痕可见性。`UpdateBoltVisuals()` / `UpdateSlashVisual()` 分别驱动魂火弹核心光晕和地面斩击弧光。
+墓园道具通过 `AddModelInstance(type, world)` 落位：同一落点的每个颜色分组各创建一个 `RenderItem` 并共享世界矩阵；模型缺失时墓碑/十字/枯树/石柱/仪式柱回退到程序化拼装，其余道具直接跳过，不会崩溃。僵尸演员由 `UpdateZombieVisuals()` 驱动（从地里爬出、行走起伏、朝向平滑、受击眼睛骤亮、死亡下沉与熄灭）；墓卫蒙皮路径由 `UpdateSkinnedWardenAnim()` 驱动 7 片段动画并逐演员绑定骨骼 CB。仪式柱不走 `AddModelInstance`，而由 `BuildPylons()` 建立独立演员，便于逐根切换存活/摧毁状态；`UpdatePylonVisuals()` 每帧更新水晶亮度、HP 圈进度、地面光斑和焦痕可见性。`UpdateBoltVisuals()` / `UpdateSlashVisual()` 分别驱动魂火弹核心光晕和地面斩击弧光。
 
 动态骷髅与装饰骷髅共用 `mSkullInstances` 和一次 `DrawIndexedInstanced` 调用。每只骷髅的材质通过 `InstanceData::MaterialIndex` 选择：
 
@@ -483,7 +497,7 @@ Blender 道具通过 `AddModelInstance(type, world)` 落位：同一落点的每
 | `GFX_ROOT_ARG_PASS_CBV` | CBV `b1`，`PerPassCB` |
 | `GFX_ROOT_ARG_MATERIAL_SRV` | SRV `t0`，`MaterialData` 结构化缓冲 |
 | `GFX_ROOT_ARG_INSTANCEDATA_SRV` | SRV `t1`，`InstanceData` 结构化缓冲 |
-| `GFX_ROOT_ARG_BONES_CBV` | CBV `b2`，`SkinnedCB`（蒙皮玩家骨骼调色板） |
+| `GFX_ROOT_ARG_BONES_CBV` | CBV `b2`，`SkinnedCB`（逐演员骨骼调色板：玩家与墓卫各一份，`DrawRenderItems` 逐项绑定） |
 
 映射枚举位于 `Demos/C8_LitShapes/FrameResource.h`，必须和 `LitShapesApp::BuildRootSignature()` 的参数顺序保持一致。根签名同时启用 `CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED` 与 `SAMPLER_HEAP_DIRECTLY_INDEXED`，Shader 通过 `ResourceDescriptorHeap` / `SamplerDescriptorHeap` 直接索引描述符。
 
@@ -497,13 +511,25 @@ Blender 道具通过 `AddModelInstance(type, world)` 落位：同一落点的每
 游戏效果不会新增 cbuffer 字段。`GameFX.hlsl` 通过现有的：
 
 ```hlsl
-gMiscUint4.x      // 效果类型
-gMiscFloat4.x    // 强度
+gMiscUint4.x      // 效果类型 / BasicLit 表面族或 FX 类型
+gMiscUint4.y      // 程序化材质总开关（F1）
+gMiscUint4.z      // BasicLit 自发光标志
+gMiscUint4.w      // 贴图细节开关（F1 Texture Detail）
+gMiscFloat4.x    // 强度（BasicLit 自发光 / FX 强度）
 gMiscFloat4.y    // 随机种子/相位
-gMiscFloat4.z    // 蓄力进度
+gMiscFloat4.z    // 蓄力进度 / 光斑色调选择
 ```
 
-传递每对象效果参数。地面砖缝通过 `gMiscUint4.x == 10` 在 `BasicLit.hlsl` 中识别，墓园泥土用 `gMiscUint4.x == 11`。天空复用同一机制：`gMiscUint4.x == 7` 时，`gMiscFloat4.xyz` 是太阳方向、`gMiscFloat4.w` 是 daylight，因此 `PerPassCB` 的字段完全不需要新增。
+传递每对象效果参数。`BasicLit.hlsl` 的表面族分支：10 地砖（已减弱砖缝并加不规则扰动）、11 泥土、12 风化石、13 木、14 金属、15 骨、16 布、17 锈铁、18 黑曜/仪式石。天空复用同一机制：`gMiscUint4.x == 7` 时，`gMiscFloat4.xyz` 是太阳方向、`gMiscFloat4.w` 是 daylight，因此 `PerPassCB` 的字段完全不需要新增。
+
+### 材质、调制贴图与自发光
+
+- **三平面调制贴图**：`Textures/<name>.png`（512² 线性 RGBA，可平铺；R=明度调制均值 0.5，G=粗糙度偏移均值 0.5，B=高度预留，A=1）由 `tools/gen_textures.py` 生成。`LitShapesApp::Initialize()` 在 `mUploadBatch->Begin/End` 窗口内用 WIC 加载并生成 mip，随后在 `BuildCbvSrvUavDescriptorHeap()` 之后为每张贴图分配 bindless SRV 索引（索引 0 预留给"无贴图"哨兵）。文件缺失时返回索引 0，不阻塞启动。
+- **BasicLit 采样**：VS 在蒙皮前把本地位置/法线插值到 PS；PS 在 `gMiscUint4.w != 0 && matData.DiffuseMapIndex != 0` 时，按 `pow(abs(localNormal), 4)` 权重在本地空间做三平面投影（1 张贴图 ≈ 2 个模型单位），`albedo.rgb *= R * 2.0`，`roughness += (G - 0.5) * 0.30`。因为采样在蒙皮前本地空间，动画不会导致"贴图游泳"。
+- **自发光**：材质元数据 `emissive=` > 0 时 `Material::EmissiveStrength` 生效；`AddRenderItem()` 把强度写入 `RenderItem::FxParams.x`（非发光材质显式写 0），`UpdatePerObjectCB()` 写 `gMiscUint4.z` 标志，`BasicLit.hlsl` 在光照之后、雾之前累加 `diffuseAlbedo.rgb * gMiscFloat4.x`。发光件保留在受光层，仍吃雾与 Bloom。
+- **manifest 可选列**：`<文件> R G B roughness [surface=<id>] [emissive=<强度>] [tex=<贴图名>]`。`TxtModelPart` 新增 CPU 字段 `SurfaceType`（默认 -1 走旧启发式）、`Emissive`、`TextureSet`；两个 manifest 读取器（静态与蒙皮）共用解析逻辑，旧 5 列 manifest 完全兼容。
+- **局部点光**：`UpdateMainPassCB()` 在玩家魂灯、骷髅蓄力、最近火球（≤4）之外，把最近的 ≤4 盏石灯笼/存活仪式柱加入点光候选池（按距玩家距离排序，强度随 daylight 衰减），总数保持在 `MaxLights = 16` 内。
+- **表面族 17/18**：17 锈铁（栅栏）与 18 黑曜/仪式石（仪式柱石座），细节由 `BasicLit.hlsl` 的程序化分支实现，同时叠加调制贴图。
 
 ### Shader 编译与资源暂存
 
@@ -607,18 +633,40 @@ Debug 构建会为运行时编译的 Shader 写入 `bin\HLSL PDB\`。
 
 ### 添加纹理或模型
 
-当前游戏没有纹理资产，也没有材质贴图加载路径。`SamplerHeap` 已在 `D3DApp::InitDirect3D()` 初始化并在 `Draw()` 中绑定，`CbvSrvUavHeap` 提供 bindless SRV 槽位，但尚未接入纹理文件加载与材质贴图采样。
+纹理加载路径已接入：
 
-如果要正式引入纹理，需要至少完成：
+1. 把可平铺 PNG 放到 `Textures/<name>.png`（`build_C8.bat` 会同步到 `bin\Textures\`）。
+2. `LitShapesApp::LoadTextureSet()` 在初始化上传批次内用 `CreateWICTextureFromFile(..., /*generateMips*/ true)` 加载；`RegisterTextureSrvs()` 为每张图分配 `CbvSrvUavHeap` 的 bindless SRV 索引（索引 0 为无贴图哨兵）。
+3. manifest 行尾加 `tex=<name>`，`<name>` 是不带 `.png` 的贴图文件名（如 `tex=stone_detail` 对应 `Textures/stone_detail.png`）。
+4. `Material::AlbedoBindlessIndex` 在材质构建时填写；`UpdateMaterialBuffer()` 写入 `MaterialData::DiffuseMapIndex`；`BasicLit.hlsl` 用 `ResourceDescriptorHeap[index]` + `GetAnisoWrapSampler()` 做三平面采样。
+5. 贴图只是明暗/粗糙度调制，不改变 manifest 的基础色相与基准粗糙度；缺失文件会自动回退纯色 + 程序化细节。
 
-1. 添加纹理文件并复制到 `bin\`
-2. 将纹理上传到 GPU 资源并为其分配 `CbvSrvUavHeap` 的 bindless SRV index
-3. 写入 `MaterialData::DiffuseMapIndex`
-4. 在 Shader 中使用 `ResourceDescriptorHeap[index]` 与 `SamplerDescriptorHeap[...]` 采样
+`.m3d` 模型仍可走 `LoadM3d`，但它当前未被游戏代码调用；运行时 `bin\Models` 包含 `skull.txt`、`skull/`、`player/`、`player_skinned/`、`player_skinned_v2/`、`zombie/`、`zombie_v2/`、`warden/`、`warden_skinned/`、`lich/`、`lich_v2/`、`boss/`、`boss_v2/` 与 `props/`（含全部 `*_v2`）。
 
-`.m3d` 模型仍可走 `LoadM3d`，但它当前未被游戏代码调用；运行时 `bin\Models` 暂存 `skull.txt`、`player/`、`player_skinned/`、`zombie/`、`warden/`、`lich/`、`boss/` 与 `props/`。
+**7 张程序化调制贴图**：`stone_detail` / `rune_detail` / `crystal_detail` / `metal_detail` / `cloth_detail` / `bone_detail` / `wood_detail`，均由 `tools/gen_textures.py` 生成并通过可平铺校验；全部新模型的 `manifest.txt` 带有 `surface=` / `emissive=` / `tex=` 可选列并在运行时生效。
 
-### 用 Blender 制作 / 替换模型
+### 用新资产管线制作 / 替换模型（推荐）
+
+`tools/gothic_assets.py` 不依赖 Blender，直接用 numpy 生成项目文本模型、manifest 与 rig
+（含 SDF 建模、倒角、多骨权重、按资产选择的动作表和绕序自动定向）：
+
+```bat
+python tools\gothic_assets.py --list                :: 列出 17 个资产与输出目录
+python tools\gothic_assets.py --asset all           :: 重新生成全部资产
+python tools\gothic_assets.py --asset knight        :: 单个资产
+python tools\model_stats.py Models\player_skinned_v2            :: 只读校验
+python tools\gothic_preview.py Models\warden_skinned --cull --clip Charge --times 0,0.3
+```
+
+- 输出全部落在新目录（`Models/skull`、`Models/*_v2`、`Models/props/*_v2`、`Models/warden_skinned`），旧资产保持不变；
+  运行时已优先加载新目录并在缺失时自动回退旧资产；`build_C8.bat` 已同步全部新目录与 `Textures/`。
+- manifest 行格式：`文件名 R G B roughness [surface=<id>] [emissive=<强度>] [tex=<贴图名>]`；旧 5 列 manifest 继续有效。
+- `tools/model_stats.py` 按 `Common/d3dUtil.cpp` 的解析规则校验面数、骨数（≤96）、关节索引
+  （≤255）、权重和、片段时长与绕序体积；`tools/gothic_preview.py` 的 `--cull` 与游戏主通道一致
+  （`D3D12_CULL_MODE_BACK`），可直接看出内外翻转问题。
+- 资产来源与许可登记见 `Models/SOURCES.md`。
+
+### 用 Blender 制作 / 替换模型（旧管线）
 
 `tools/blender_assets.py` 用 Blender 无头模式程序化生成全部墓园道具、玩家骑士和本项目生成的敌人模型（僵尸、墓卫、巫妖、Boss）：
 
@@ -640,27 +688,34 @@ python tools/glb_to_model.py Models/src/blender/zombie.glb Models/zombie --heigh
 python tools/glb_to_model.py Models/src/blender/knight.glb Models/player --height 1.8 --prefix player
 ```
 
-- 道具目录名需要与 `LitShapesApp.cpp` 中的 `propNames` 列表一致；新增道具还需在 `BuildGraveyard()` 里安排落位。
-- 每个资产按材质拆成多个 `*_XX.txt`，`manifest.txt` 第一行是注释，之后每行 `文件名 R G B roughness`。
+- 道具逻辑键名与 `LitShapesApp.cpp` 的 `loadPropSet` 调用一致（如 `headstone_a`、`ritual_pylon`）；新增道具还需同步 `build_C8.bat` 拷贝清单与 `BuildGraveyard()` / `BuildArena()` / `BuildPylons()` 的落位。
+- 每个资产按材质拆成多个 `*_XX.txt`，`manifest.txt` 第一行是注释，之后每行 `文件名 R G B roughness`（新管线可附带 `surface=` / `emissive=` / `tex=` 可选列）。
+- 旧管线转换器 `glb_to_model.py` 已在 `apply_bake` 中对 X 镜像做三角形绕序翻转；仓库中现有旧资产文件未重新生成，仍保留镜像绕序（仅作回退路径）。
 
-### 玩家骑士骨骼动画
+### 玩家骑士与墓卫骨骼动画
 
-玩家骑士使用 GPU 骨骼蒙皮：`Models/player_skinned/` 由 `tools/blender_assets.py` 的骨架/动画导出，经 `tools/glb_to_model.py` 转换为项目文本格式。
+玩家骑士优先使用 `Models/player_skinned_v2/`（新管线 `tools/gothic_assets.py` 生成的 25 骨 / 9 片段 rig，2,642 三角面，1.80 m）；`Models/player_skinned/`（旧 Blender 22 骨 / 6 片段）保留为回退。
 
-- `manifest.txt` 与 `player_XX.txt`：每个材质色组一个蒙皮网格，顶点额外带 3 个权重和 4 个骨骼索引（`SkinCount: 4`）。
-- `player_rig.txt`：骨骼父级、逆绑定矩阵与 6 个动画片段（Idle / Walk / Run / Attack / Cast / Hit）的关键帧。
-- 运行时 `d3dUtil::BuildSkinnedTxtModelGeometrySet()` 加载几何与骨架；`SkinnedData` 负责片段插值和多片段混合；`UpdateSkinnedPlayerVisuals()` 按移动速度混合 Idle/Walk/Run，并由 `MeleeSwung` / `BoltFired` / `PlayerHit` 事件触发 Attack/Cast/Hit 一次性动作。
-- 渲染走 `RenderLayer::Skinned` + `skinned` PSO；`BasicLit.hlsl` 的 `SKINNED` 分支在 VS 中做蒙皮，骨骼矩阵从根签名 b2（`SkinnedCB`）读取。
-- 重新生成：
+- `manifest.txt` 与 `player_XX.txt`：每个材质色组一个蒙皮网格，顶点额外带 3 个权重和 4 个骨骼索引（`SkinCount: 4`；第 4 个权重由着色器按 1-和 补齐）。
+- `player_rig.txt`：骨骼父级、逆绑定矩阵与 9 个动画片段（Idle / Walk / Run / Attack / Cast / Hit / Dash / Block / Death）的关键帧。
+- 运行时 `d3dUtil::BuildSkinnedTxtModelGeometrySet()` 加载几何与骨架；`SkinnedData` 负责片段插值和多片段混合；`UpdateSkinnedPlayerVisuals()` 按移动速度混合 Idle/Walk/Run，并由 `MeleeSwung` / `BoltFired` / `PlayerHit` / `DashStarted` / `PlayerDied` 事件触发 Attack/Cast/Hit/Dash/Death 一次性动作；`Block` 是按住 Q/中键期间的持续层（`mGame.IsBlocking()` 轮询，约 0.08 s 淡入淡出）。
+- 动作优先级 Death > Hit > Attack > Dash > Cast；Death 末帧保持且不可被其他动作打断；`TriggerPlayerAction()` 与 `Block` 权重均按 `HasClip` 容错，旧 6 片段 rig 自动跳过缺失片段、不崩溃。
+- 渲染走 `RenderLayer::Skinned` + `skinned` PSO；`BasicLit.hlsl` 的 `SKINNED` 分支在 VS 中做蒙皮，骨骼矩阵从根签名 b2（`SkinnedCB`）读取；`DrawRenderItems()` 为每个 `UsesBones` 部件逐项绑定当帧骨骼 CB（玩家与每只墓卫各一份）。
+- **墓卫蒙皮（S3）**：`Models/warden_skinned/` 为 24 骨 / 7 片段（Spawn / Stalk / Windup / Charge / Recover / Hit / Death），3,066 三角面、6 色组（含绑定 Head 骨的 `eyes` 与 `rune` 自发光色组）；`UpdateSkinnedWardenAnim()` 按 `WardenPhase` / `PhaseTimer` / `SpawnTimer` / `HitFlash` 驱动片段并带 0.10 s 交叉淡入，蓄力/受击时通过 `FxParams.x` 提升发光部件强度，眼窝对齐运行时 FX 眼位（蒙皮路径不再创建独立眼睛球）。
+- 清空/重置：`ResetPlayerAnimation()`、`StartGame()` / `RestartGame()` 会清零动画与 `mWardenAnim` 状态。
+- 重新生成（新管线）：
 
 ```bat
-"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe" --background --factory-startup ^
-  --python tools/blender_assets.py -- --asset knight --out Models/src/blender --preview .screenshots
-python tools/glb_to_model.py Models/src/blender/knight.glb Models/player_skinned --height 1.8 --prefix player
+python tools\gothic_assets.py --asset knight
+python tools\gothic_assets.py --asset warden
+python tools\model_stats.py Models\player_skinned_v2
+python tools\model_stats.py Models\warden_skinned
 ```
 
-- 回退顺序：`player_skinned` 加载成功 → 蒙皮动画；失败 → `Models/player/` 旧静态骑士 + `UpdateKnightVisuals()`；再失败 → 程序化幽灵。
-- 当前动画为原地动画，位移/转向/碰撞仍由 `SurvivalGame` 负责；玩家近战判定已改为三段式（0.07 秒前摇 + 0.09 秒多步扫掠有效窗 + 0.29 秒收招），与 0.40 秒 `Clip Attack` 动画节奏对齐，但伤害在模拟层固定步结算。
+> `--list` 显示的资产名与输出目录不同：`knight` → `Models/player_skinned_v2`，`warden` → `Models/warden_skinned`，`ritual_pylon` → `Models/props/ritual_pylon_v2`。
+
+- 回退顺序：骑士 `player_skinned_v2` → `player_skinned` → `Models/player/` 静态骑士（`UpdateKnightVisuals()`）→ 程序化幽灵；墓卫 `warden_skinned` → 静态 `Models/warden/` → 盒/球简模。
+- 当前动画为原地动画，位移/转向/碰撞仍由 `SurvivalGame` 负责；玩家近战判定为三段式（0.07 秒前摇 + 0.09 秒多步扫掠有效窗 + 0.29 秒收招），与 0.40 秒 `Clip Attack` 动画节奏对齐，但伤害在模拟层固定步结算。
 
 ---
 
@@ -678,8 +733,8 @@ python tools/glb_to_model.py Models/src/blender/knight.glb Models/player_skinned
 - 每个骷髅敌人的阶段、距玩家距离和攻击冷却
 - 每个僵尸的阶段、距玩家距离与攻击冷却
 - 每个墓卫的阶段、距离与 HP；每个巫妖的阶段、距离、HP 与法阵冷却
-- 玩家蒙皮模式（`SKIN`）与当前动画片段/移动速度（`ANIM`）
-- 渲染面板：Quality 档位（Low / Medium / High）、阴影贴图分辨率、GPU 帧耗时（`Show GPU Timing`）、垂直同步、Bloom 开关 / 强度 / 阈值、太阳与月亮阴影开关、阴影贴图可视化、曝光、程序化材质开关
+- 玩家蒙皮模式（`SKIN`，显示 `skinned clips=N` 或 `static` / `ghost`）与当前动画片段/移动速度（`ANIM`）
+- 渲染面板：Quality 档位（Low / Medium / High）、阴影贴图分辨率、GPU 帧耗时（`Show GPU Timing`）、上一帧场景统计（`Draws` 含主通道+阴影通道、`Visible`、`Triangles`、`Textures n/m`）、垂直同步、Bloom 开关 / 强度 / 阈值、太阳与月亮阴影开关、阴影贴图可视化、曝光、程序化材质开关、`Texture Detail` 调试开关（默认开，不持久化）
 - Gameplay Tuning（可折叠）：编队半径、后撤半径、攻击距离带、瞄准散布、方位夹角、出生点间距、僵尸摆动、墓卫交战距离；`Reset Tuning` 恢复默认
 
 ### 画质档位
@@ -736,7 +791,7 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 | 现象 | 原因与处理 |
 |---|---|
 | 启动弹出 `Shaders\... not found.` | 没有在 `bin\` 运行，或构建时未复制 Shader。使用 `build_C8.bat` 并检查 `bin\Shaders`。 |
-| 启动弹出 `Models/skull.txt not found.` | 工作目录错误。必须从 `bin\` 启动。 |
+| 启动弹出 `Models/skull/skull_00.txt and Models/skull.txt not found.` | 工作目录错误。必须从 `bin\` 启动，并确认 `build_C8.bat` 已复制 `bin\Models\skull\` 与 `skull.txt`。 |
 | 找不到 `d3d12SDKLayers.dll` / `D3D12Core.dll` | 运行 `build_C8.bat` 复制 Agility SDK DLL，或手动放入 `bin\D3D12\`。 |
 | MSBuild 报工具集不存在 | 工具集与 VS 版本不匹配。运行 `fix_toolset.ps1 -Toolset v143`，或安装对应工具集。 |
 | 提示没有 D3D_FEATURE_LEVEL_12_2 GPU | 项目不启用 WARP 回退。换支持 12.2 的显卡或驱动。 |
@@ -752,14 +807,15 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 
 ## 已知限制
 
-- 墓园开放为 65 米半径；墓碑、陵墓、树木、十字架、铁栅栏、方尖碑、石灯笼、竞技场石柱与存活仪式柱使用圆形碰撞体，坟丘、远山和装饰骷髅是装饰物，没有碰撞体。`SceneBuilder.cpp::BuildGraveyard()` 的墓碑采样半径为 24–68 米，超出玩家 65 米世界边界；固定种子布局是否产生不可达的碰撞体尚待验证。敌人使用「推出式滑移 + 前方探测绕行」而非全局寻路，极端夹角下仍可能短暂贴边。
+- 墓园开放为 65 米半径；墓碑、陵墓、树木、十字架、铁栅栏、方尖碑、石灯笼、竞技场石柱与存活仪式柱使用圆形碰撞体，坟丘、远山和装饰骷髅是装饰物，没有碰撞体。`SceneBuilder.cpp::BuildGraveyard()` 的墓碑采样半径为 24–68 米，可超出玩家 65 米活动边界，落在边界外的碰撞体不可达但无玩法影响。敌人使用「推出式滑移 + 前方探测绕行」而非全局寻路，极端夹角下仍可能短暂贴边。
 - 镜头不与墓园道具做碰撞，靠近大型墓碑/陵墓时可能短暂穿入模型。
 - 玩家没有跳跃；近战挥剑、魂火弹、格挡弹反与魂火新星是全部战斗手段。
 - 仪式柱守卫波次不扩充渲染池：槽位已满时通过“回收 22 米外最远环境槽位并在柱周重激活”的远端征调解决，因此极端情况下（全部环境怪都在 22 米内或正在蓄力）仍可能少刷个别守卫。
-- 玩家骑士已使用骨骼蒙皮动画（Idle / Walk / Run / Attack / Cast / Hit）；僵尸、墓卫、巫妖、Boss 与全部道具仍为静态网格，动画感来自程序化起伏、爬出/下沉、冲锋前倾等。
+- 玩家骑士（Idle / Walk / Run / Attack / Cast / Hit / Dash / Block / Death）与墓卫（Spawn / Stalk / Windup / Charge / Recover / Hit / Death）使用骨骼蒙皮动画；僵尸、巫妖、Boss 与全部道具仍为静态网格，动画感来自程序化起伏、爬出/下沉、冲锋前倾等。
 - 结算后模拟（火球、敌人）随游戏逻辑冻结，但已有粒子会继续消散；这是 P9 的当前处理方式。
-- 渲染使用 HDR 离屏目标 + 5 级 Bloom + ACES 近似色调映射，并有单张方向光阴影贴图（PCF，跟随玩家；Medium 2048 / High 4096，Low 不渲染）；没有 SSAO、体积雾或级联阴影。
-- 没有纹理资产；模型颜色来自 GLB 的材质基色分组，石材/木材/金属/骨/布料由 `BasicLit.hlsl` 的程序化 fbm 噪声补充细节（F1 可关闭）。
+- 渲染使用 HDR 离屏目标 + 5 级 Bloom + ACES 近似色调映射，并有单张方向光阴影贴图（5×5 高斯加权 PCF，跟随玩家；Medium 2048 / High 4096，Low 不渲染）；没有 SSAO、体积雾或级联阴影。SSAO 评估结论为 no-go（见 `docs/SSAO_EVALUATION.md`），未加入 SSAO 代码。
+- 纹理仅用于 7 张程序化调制贴图（R 明度 / G 粗糙度，三平面投影）；模型基础色仍来自 manifest，石材/木材/金属/骨/布料/锈铁/黑曜石等表面族细节由 `BasicLit.hlsl` 程序化分支叠加（F1 可分别关闭 `Procedural Materials` 与 `Texture Detail`）。
+- CPU 视锥剔除只作用于带有效 `SubmeshGeometry::Bounds` 的不透明受光网格；蒙皮、FX、天空与骷髅实例化不做 CPU 剔除。
 - 没有 Gamepad 支持。
 - 最佳分数与最佳通关时间只保存在本地运行目录，没有网络排行榜。
 - `build_C8.bat` 只构建 Debug；Release 需要在 Visual Studio 或 MSBuild 中手动构建。
@@ -778,22 +834,42 @@ Debug 构建启用了 D3D12 调试层与 DXGI 调试工厂。若调试层报错�
 
 ### 美术资源
 
-- 玩家骑士、僵尸（Risen）、墓卫（warden）、巫妖（lich）、Boss、仪式柱（ritual_pylon）与全部墓园道具（墓碑、十字架、枯树、陵墓、铁栅栏、方尖碑、石灯笼、仪式石柱）均由本仓库的 `tools/blender_assets.py` 程序化生成，无第三方授权负担。GLB 原件存档于 `Models/src/blender/`，可随时重新生成并转换。
-- 骷髅敌人沿用书籍示例资源 `Models/skull.txt`。
+- **Stylized Gothic Dark Fantasy 升级包（已接入运行时，S0.5–S4）**：由 `tools/gothic_assets.py` 生成，
+  覆盖骷髅、骑士、蒙皮墓卫、僵尸、巫妖、Boss 与 11 个道具，另含 7 张程序化调制贴图；全部使用右手系外向绕序（主通道背面剔除下正确）与 manifest 材质元数据；清单与指标见 `Models/SOURCES.md`。
+- 旧版资产（`tools/blender_assets.py` + `tools/glb_to_model.py` 生成）保留在新目录旁边作为"缺失即回退"路径；GLB 原件存档于 `Models/src/blender/`。旧 Blender 管线资产因转换器镜像 X 时未翻转绕序，在回退路径下是内外翻转的（见 `Models/SOURCES.md`）。
+- 骷髅敌人优先使用项目自有哥特骷髅 `Models/skull/skull_00.txt`（3,756 面），缺失时回退书籍示例资源 `Models/skull.txt`（60,339 面，永不修改）。
 
-#### M5 / M7 新增模型
+#### 升级包指标（`tools/gothic_assets.py`，已接入）
+
+| 资产 | 目录 | 色组 | 三角面 | 骨骼 / 片段 | 备注 |
+|---|---|---:|---:|---|---|
+| 骷髅 | `Models/skull/` | 1 | 3,756 | 静态 | 面朝 -Z，包围盒与 `skull.txt` 一致 |
+| 骑士 | `Models/player_skinned_v2/` | 7 | 2,642 | 25 骨 / 9 片段 | 含 Dash / Block / Death 与披风链骨 |
+| 墓卫 | `Models/warden_skinned/` | 6 | 3,066 | 24 骨 / 7 片段 | `eyes` 发光色组绑定 Head |
+| 僵尸 | `Models/zombie_v2/` | 4 | 1,984 | 静态 | 眼窝对齐运行时 FX 眼位 |
+| 巫妖 | `Models/lich_v2/` | 5 | 2,668 | 静态 | 眼窝对齐运行时 FX 眼位 |
+| Boss | `Models/boss_v2/` | 5 | 8,544 | 静态 | 胸腔核心 + 骨翼 + 双层王冠 |
+| 道具 ×11 | `Models/props/*_v2/` | 2–4 | 184–1,002 | 静态 | 占地与高度对齐旧道具 |
+
+- 所有新资产使用右手系外向绕序（与 `Common/MeshGen.cpp`、`Models/skull.txt` 一致），
+  在主通道背面剔除下渲染正确；**现有旧 Blender 管线资产文件因生成时转换器未翻转镜像绕序，
+  在回退路径下仍会被内外翻转渲染**（`tools/glb_to_model.py::apply_bake` 已修复，重新生成后正常；见 `Models/SOURCES.md`）。
+- 贴图只做明暗/粗糙度调制，不改变 manifest 决定的基础色与基准粗糙度。
+
+#### 旧静态回退模型（M5 / M7，Blender 管线）
 
 | 资产 | 目录 | 色组 | 三角面 | 尺寸（宽 × 高 × 深，米） | 发光组 |
 |---|---|---:|---:|---|---|
 | 墓卫 `warden` | `Models/warden/` | 5 | 1234 | 2.26 × 3.66 × 1.19 | `warden_03`（橙色符文） |
 | 巫妖 `lich` | `Models/lich/` | 5 | 1024 | 1.34 × 2.66 × 1.29 | `lich_03`（绿色眼窝/法球/符文环） |
-| Boss `boss` | `Models/boss/` | 5 | 2460 | 3.82 × 4.63 × 1.62 | `boss_03`（胸腔核心等，M7 按阶段变色；眼睛由 C++ 独立发光球绘制） |
+| Boss `boss` | `Models/boss/` | 5 | 2460 | 3.82 × 4.63 × 1.62 | `boss_03`（胸腔核心等，按阶段变色；眼睛由 C++ 独立发光球绘制） |
 
-- 色组顺序由 `tools/glb_to_model.py` 按颜色合并后生成，重新导出可能变化；渲染层按「高饱和 + 高亮度 + 低粗糙度」识别发光组，不硬编码 `*_XX.txt` 序号。
-- 渲染层材质细节按色组自动归类：金属（粗甲/武器）、布料（袍/战裙）、骨（骸骨面）走 `BasicLit.hlsl` 的程序化材质分支；发光组走 `FX_EYE` 自发光。
+- 以上是 `warden_skinned` / `*_v2` 缺失时的旧静态回退；运行时默认使用新管线的蒙皮墓卫与 V2 敌人（带 manifest 元数据，自发光走 BasicLit）。
+- 回退旧模型的色组顺序由 `tools/glb_to_model.py` 按颜色合并后生成，重新导出可能变化；渲染层按「高饱和 + 高亮度 + 低粗糙度」识别发光组，不硬编码 `*_XX.txt` 序号，发光组走 `FX_EYE` 自发光。
+- 旧模型材质细节按色组自动归类：金属（粗甲/武器）、布料（袍/战裙）、骨（骸骨面）走 `BasicLit.hlsl` 的程序化材质分支。
 - 无模型文件时，墓卫、巫妖和 Boss 会自动回退为盒/球拼装体，游戏不会因此崩溃。
 
-重新生成单个资产（在仓库根目录执行；Blender 脚本的已验证兼容版本范围**待确认**。骨骼骑士示例使用 Blender 5.1 路径，需按本机安装位置调整）：
+重新生成旧回退资产（在仓库根目录执行；Blender 脚本示例使用 5.1 路径，需按本机安装位置调整）：
 
 ```bat
 blender.exe --background --factory-startup --python tools/blender_assets.py -- ^
@@ -802,6 +878,6 @@ python tools/glb_to_model.py Models/src/blender/warden.glb Models/warden --heigh
 ```
 
 把 `warden` 换成 `lich` / `boss` 即可；`--asset all` 一次生成全部已注册资产。`build_C8.bat` 会把 `Models/{warden,lich,boss}` 复制到 `bin/Models/` 供运行时加载。
-- 旧版玩家骑士（"Knight" by Vaporworks，[Poly Pizza](https://poly.pizza/m/1TnT5Xc6vq)，CC-BY）已被 Blender 版本替换，原始 `.glb` 仍保存在 `Models/src/knight_vaporworks.glb` 作为参考。
+- 更早的旧版玩家骑士（"Knight" by Vaporworks，[Poly Pizza](https://poly.pizza/m/1TnT5Xc6vq)，CC-BY）已被 Blender 版本及后续新管线版本替换，原始 `.glb` 仍保存在 `Models/src/knight_vaporworks.glb` 作为参考。
 
 修改 `External/` 下的代码会让后续升级和问题定位变得困难，非必要不要改动。

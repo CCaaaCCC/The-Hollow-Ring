@@ -1,0 +1,60 @@
+{
+  "asset": "crypt",
+  "groups": [
+    {
+      "file": "crypt_00.txt",
+      "material": "stone",
+      "triangles": 96,
+      "vertices": 209
+    },
+    {
+      "file": "crypt_01.txt",
+      "material": "stoneLight",
+      "triangles": 548,
+      "vertices": 1176
+    },
+    {
+      "file": "crypt_02.txt",
+      "material": "void",
+      "triangles": 60,
+      "vertices": 114
+    }
+  ],
+  "materials": {
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.3,
+        0.305,
+        0.34
+      ],
+      "roughness": 0.9,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "stoneLight": {
+      "emissive": 0.0,
+      "rgb": [
+        0.4,
+        0.4,
+        0.42
+      ],
+      "roughness": 0.86,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "void": {
+      "emissive": 0.0,
+      "rgb": [
+        0.045,
+        0.05,
+        0.06
+      ],
+      "roughness": 1.0,
+      "surface": 0,
+      "tex": null
+    }
+  },
+  "prefix": "crypt",
+  "skinned": false
+}

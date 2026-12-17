@@ -1,0 +1,43 @@
+{
+  "asset": "obelisk",
+  "groups": [
+    {
+      "file": "obelisk_00.txt",
+      "material": "stone",
+      "triangles": 140,
+      "vertices": 301
+    },
+    {
+      "file": "obelisk_01.txt",
+      "material": "break",
+      "triangles": 44,
+      "vertices": 96
+    }
+  ],
+  "materials": {
+    "break": {
+      "emissive": 0.0,
+      "rgb": [
+        0.2,
+        0.19,
+        0.19
+      ],
+      "roughness": 0.95,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.3,
+        0.305,
+        0.34
+      ],
+      "roughness": 0.9,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "obelisk",
+  "skinned": false
+}

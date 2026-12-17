@@ -130,7 +130,12 @@ void LitShapesApp::UpdatePerObjectCB(const GameTimer& gt)
         XMStoreFloat4x4(&constants.gTexTransform, XMMatrixTranspose(XMLoadFloat4x4(&ri->TexTransform)));
         constants.gMaterialIndex = (uint32_t)ri->Mat->MatIndex;
         constants.gCubeMapIndex = 0;
-        constants.gMiscUint4 = XMUINT4(ri->FxType, mProceduralMaterials ? 1u : 0u, 0, 0);
+        const bool emissive = ri->Mat != nullptr && ri->Mat->EmissiveStrength > 0.0f;
+        // S1: .x surface/FX type, .y procedural materials, .z emissive flag,
+        // .w Texture Detail toggle (F1); gMiscFloat4 carries FxParams / emissive.
+        constants.gMiscUint4 = XMUINT4(ri->FxType, mProceduralMaterials ? 1u : 0u,
+                                       emissive ? 1u : 0u,
+                                       mTextureDetailEnabled ? 1u : 0u);
         constants.gMiscFloat4 = ri->FxParams;
 
         ri->MemHandleToObjectCB = mLinearAllocator->AllocateConstant(constants);
@@ -160,7 +165,9 @@ void LitShapesApp::UpdateMaterialBuffer()
         matData.FresnelR0 = mat->FresnelR0;
         matData.Roughness = mat->Roughness;
         matData.DisplacementScale = mat->DisplacementScale;
-        matData.DiffuseMapIndex = 0;
+        // S1: bindless modulation texture index (0 = none). Normal/ORM stay 0.
+        matData.DiffuseMapIndex = mat->AlbedoBindlessIndex > 0
+            ? (uint32_t)mat->AlbedoBindlessIndex : 0u;
         matData.NormalMapIndex = 0;
         matData.GlossHeightAoMapIndex = 0;
         XMStoreFloat4x4(&matData.MatTransform, XMMatrixTranspose(XMLoadFloat4x4(&mat->MatTransform)));
@@ -283,6 +290,63 @@ void LitShapesApp::UpdateMainPassCB(const GameTimer& gt)
                       XMFLOAT3(0.9f, 0.32f, 0.07f), 0.75f, 5.0f);
     }
 
+    // S4: nearby warm lanterns and cyan ritual pylons share one candidate pool.
+    // Only the nearest four (by player distance) become point lights; their
+    // strength fades in daylight so night keeps the warm/cold contrast. Total
+    // lights stay well inside MaxLights (1 dir + up to 11 point).
+    struct LocalLightCandidate
+    {
+        float DistanceSq;
+        int Kind;   // 0 = lantern, 1 = pylon
+        int Index;
+    };
+    LocalLightCandidate localLights[32];
+    int localLightCount = 0;
+    const int pylonTotal = mGame.GetPylonCount();
+    for (size_t li = 0; li < mLanternPositions.size() && localLightCount < 32; ++li)
+    {
+        const XMFLOAT2& spot = mLanternPositions[li];
+        const float dx = spot.x - player.X;
+        const float dz = spot.y - player.Z;
+        localLights[localLightCount++] = { dx * dx + dz * dz, 0, (int)li };
+    }
+    for (int i = 0; i < pylonTotal && i < SurvivalGame::MaxPylons &&
+         localLightCount < 32; ++i)
+    {
+        const SurvivalGame::Pylon& pylon = mGame.GetPylon(i);
+        if (!pylon.InUse || !pylon.Alive)
+            continue;
+        const float dx = pylon.X - player.X;
+        const float dz = pylon.Z - player.Z;
+        localLights[localLightCount++] = { dx * dx + dz * dz, 1, i };
+    }
+    std::sort(localLights, localLights + localLightCount,
+              [](const LocalLightCandidate& a, const LocalLightCandidate& b)
+    {
+        return a.DistanceSq < b.DistanceSq;
+    });
+    const float nightWeight = 1.0f - daylight;
+    const float localScale = 0.18f + 0.82f * nightWeight;
+    const int localGlowCount = std::min(localLightCount, 4);
+    for (int i = 0; i < localGlowCount; ++i)
+    {
+        const LocalLightCandidate& c = localLights[i];
+        if (c.Kind == 0)
+        {
+            const XMFLOAT2& spot = mLanternPositions[(size_t)c.Index];
+            addPointLight(XMFLOAT3(spot.x, 1.25f, spot.y),
+                          XMFLOAT3(1.15f * localScale, 0.58f * localScale, 0.20f * localScale),
+                          0.6f, 9.0f);
+        }
+        else
+        {
+            const SurvivalGame::Pylon& pylon = mGame.GetPylon(c.Index);
+            addPointLight(XMFLOAT3(pylon.X, 2.4f, pylon.Z),
+                          XMFLOAT3(0.45f * localScale, 0.85f * localScale, 1.05f * localScale),
+                          1.0f, 12.0f);
+        }
+    }
+
     mMainPassCB.gNumPointLights = pointLightIndex - 1;
     mMainPassCB.gNumSpotLights = 0;
 
@@ -292,7 +356,6 @@ void LitShapesApp::UpdateMainPassCB(const GameTimer& gt)
                        dusk * mDayKeys.DuskFogBlend);
 
     // Every destroyed ritual pylon drags the fog one step toward a pale dawn.
-    const int pylonTotal = mGame.GetPylonCount();
     const float purify = pylonTotal > 0
         ? Clampf((float)mGame.GetDestroyedPylonCount() / (float)pylonTotal, 0.0f, 1.0f)
         : 0.0f;
@@ -356,6 +419,8 @@ void LitShapesApp::UpdateMainPassCB(const GameTimer& gt)
     XMMATRIX shadowTransform = XMMatrixMultiply(lightViewProj, shadowScaleBias);
 
     XMStoreFloat4x4(&mMainPassCB.gShadowTransform, XMMatrixTranspose(shadowTransform));
+    // S4: CPU-side light view-projection for shadow-pass frustum culling.
+    XMStoreFloat4x4(&mShadowViewProj, lightViewProj);
     mMainPassCB.gSunShadowMapIndex = mShadowMapSrv;
     mMainPassCB.gShadowsEnabled = (mShadowsEnabled && mShadowMapSrv != 0) ? 1u : 0u;
 
@@ -400,6 +465,43 @@ void LitShapesApp::UpdateTrailParticles(float dt)
 
     if (mGame.GetState() != SurvivalGame::RunState::Playing || dt <= 0.0f)
         return;
+
+    // S4: a slow trickle of soul-fire embers drifting up from the soul lantern.
+    mEmberAccumulator += dt * 5.0f;
+    while (mEmberAccumulator >= 1.0f)
+    {
+        mEmberAccumulator -= 1.0f;
+        int slot = -1;
+        for (int i = 0; i < MaxTrailParticles; ++i)
+        {
+            if (mTrailParticles[(size_t)i].Age >= mTrailParticles[(size_t)i].Lifetime)
+            {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0)
+            break;
+
+        TrailParticle& particle = mTrailParticles[(size_t)slot];
+        particle.Position = XMFLOAT3(
+            mGhostLanternPos.x + MathHelper::RandF(-0.08f, 0.08f),
+            mGhostLanternPos.y + MathHelper::RandF(-0.05f, 0.05f),
+            mGhostLanternPos.z + MathHelper::RandF(-0.08f, 0.08f));
+        particle.Velocity = XMFLOAT3(
+            MathHelper::RandF(-0.25f, 0.25f),
+            MathHelper::RandF(0.9f, 1.4f),
+            MathHelper::RandF(-0.25f, 0.25f));
+        particle.Age = 0.0f;
+        particle.Lifetime = MathHelper::RandF(0.45f, 0.75f);
+        particle.Size = MathHelper::RandF(0.035f, 0.060f);
+        particle.Seed = MathHelper::RandF(0.0f, 1.0f);
+
+        RenderItem* item = mTrailItems[slot];
+        item->Mat = mMaterials["soulTrail"].get();
+        item->FxParams.y = particle.Seed;
+        item->Visible = true;
+    }
 
     // Soul-fire wake while dashing: cyan embers shed behind the knight.
     if (mGame.IsDashing())
@@ -630,6 +732,7 @@ void LitShapesApp::SyncGameToRenderItems(float dt)
                       std::cos(elevation) * std::cos(azimuth));
 
     UpdateSkyVisuals();
+    UpdateLanternGlows();
     UpdatePlayerVisuals(dt);
     UpdateEnemyVisuals();
     UpdateZombieVisuals(dt);
@@ -658,6 +761,26 @@ void LitShapesApp::UpdateSkyVisuals()
     StoreWorld(mSkyDome, XMMatrixScaling(220.0f, 220.0f, 220.0f) *
                           XMMatrixTranslation(player.X, 0.0f, player.Z));
     mSkyDome->FxParams = XMFLOAT4(mToSun.x, mToSun.y, mToSun.z, mDaylight);
+}
+
+void LitShapesApp::UpdateLanternGlows()
+{
+    // S4: soft additive pools under the stone lanterns, stronger at night.
+    const float night = 1.0f - mDaylight;
+    const float intensity = 0.20f + 0.36f * night;
+    for (size_t i = 0; i < mLanternGlows.size() && i < mLanternPositions.size(); ++i)
+    {
+        RenderItem* item = mLanternGlows[i];
+        if (item == nullptr)
+            continue;
+        const XMFLOAT2& spot = mLanternPositions[i];
+        item->Visible = true;
+        item->FxType = 13; // FX_GROUND_GLOW
+        StoreWorld(item, XMMatrixScaling(6.8f, 6.8f, 1.0f) *
+                          XMMatrixRotationX(XM_PIDIV2) *
+                          XMMatrixTranslation(spot.x, 0.022f, spot.y));
+        item->FxParams = XMFLOAT4(intensity, 0.13f * (float)i, 0.0f, 0.0f);
+    }
 }
 
 void LitShapesApp::UpdatePlayerVisuals(float dt)
@@ -843,12 +966,31 @@ void LitShapesApp::UpdateSkinnedPlayerVisuals(const SurvivalGame::Player& player
     advance(mPlayerAnim.WalkTime, "Walk", Clampf(speed / 2.5f, 0.6f, 1.6f));
     advance(mPlayerAnim.RunTime, "Run", Clampf(speed / 8.0f, 0.7f, 1.4f));
 
+    // S2: one-shot action layer. Death holds its last pose instead of fading.
     if (!mPlayerAnim.ActionClip.empty())
     {
         mPlayerAnim.ActionTime += animDt;
-        if (mPlayerAnim.ActionTime >= mPlayerAnim.ActionDuration)
+        if (mPlayerAnim.ActionHold)
+        {
+            mPlayerAnim.ActionTime = std::min(mPlayerAnim.ActionTime,
+                                              mPlayerAnim.ActionDuration);
+        }
+        else if (mPlayerAnim.ActionTime >= mPlayerAnim.ActionDuration)
+        {
             mPlayerAnim.ActionClip.clear();
+        }
     }
+
+    // S2: persistent guard layer polled from the simulation (~0.08 s fades).
+    const bool wantsBlock = mGame.IsBlocking() && mPlayerSkin.HasClip("Block");
+    const float blockTarget = wantsBlock ? 1.0f : 0.0f;
+    const float blockStep = animDt > 0.0f ? animDt / 0.08f : 0.0f;
+    if (mPlayerAnim.BlockWeight < blockTarget)
+        mPlayerAnim.BlockWeight = std::min(blockTarget, mPlayerAnim.BlockWeight + blockStep);
+    else if (mPlayerAnim.BlockWeight > blockTarget)
+        mPlayerAnim.BlockWeight = std::max(blockTarget, mPlayerAnim.BlockWeight - blockStep);
+    if (mPlayerAnim.BlockWeight > 0.0f)
+        advance(mPlayerAnim.BlockTime, "Block", 1.0f);
 
     float walkWeight = 0.0f;
     float runWeight = 0.0f;
@@ -867,20 +1009,25 @@ void LitShapesApp::UpdateSkinnedPlayerVisuals(const SurvivalGame::Player& player
     if (!mPlayerAnim.ActionClip.empty() && mPlayerAnim.ActionDuration > 0.0f)
     {
         const float fadeIn = Clampf(mPlayerAnim.ActionTime / 0.06f, 0.0f, 1.0f);
-        const float fadeOut = Clampf(
+        const float fadeOut = mPlayerAnim.ActionHold ? 1.0f : Clampf(
             (mPlayerAnim.ActionDuration - mPlayerAnim.ActionTime) / 0.12f, 0.0f, 1.0f);
         actionWeight = std::min(fadeIn, fadeOut);
     }
 
-    const float baseScale = 1.0f - actionWeight;
+    // Actions override Block, Block overrides the locomotion layers.
+    const float actionScale = 1.0f - actionWeight;
+    const float blockWeight = mPlayerAnim.BlockWeight * actionScale;
+    const float baseScale = actionScale * (1.0f - mPlayerAnim.BlockWeight);
     std::vector<AnimationSample> samples;
-    samples.reserve(4);
+    samples.reserve(5);
     if (idleWeight > 0.0f)
         samples.push_back({ "Idle", mPlayerAnim.IdleTime, idleWeight * baseScale });
     if (walkWeight > 0.0f)
         samples.push_back({ "Walk", mPlayerAnim.WalkTime, walkWeight * baseScale });
     if (runWeight > 0.0f)
         samples.push_back({ "Run", mPlayerAnim.RunTime, runWeight * baseScale });
+    if (blockWeight > 0.0f)
+        samples.push_back({ "Block", mPlayerAnim.BlockTime, blockWeight });
     if (actionWeight > 0.0f)
         samples.push_back({ mPlayerAnim.ActionClip, mPlayerAnim.ActionTime, actionWeight });
 
@@ -891,6 +1038,12 @@ void LitShapesApp::UpdateSkinnedPlayerVisuals(const SurvivalGame::Player& player
     for (size_t i = 0; i < boneCount; ++i)
         boneCB.gBoneTransforms[i] = mPlayerBoneMats[i];
     mPlayerBonesCB = mLinearAllocator->AllocateConstant(boneCB);
+    // S3: bind this frame's palette per item (DrawRenderItems binds it).
+    for (RenderItem* item : mPlayerPartItems)
+    {
+        item->MemHandleToBonesCB = mPlayerBonesCB;
+        item->UsesBones = true;
+    }
 
     const float invulnPulse = 0.5f + 0.5f * std::sin(mVisualTime * 22.0f);
     // Dash i-frames should read as a soul dash, not as taking damage.
@@ -915,20 +1068,29 @@ void LitShapesApp::TriggerPlayerAction(const std::string& clipName)
     if (!mUseSkinnedPlayer || !mPlayerSkin.HasClip(clipName))
         return;
 
+    // S2 priority: Death > Hit > Attack > Dash > Cast.
     auto priority = [](const std::string& name) -> int
     {
+        if (name == "Death")
+            return 5;
         if (name == "Hit")
-            return 3;
+            return 4;
         if (name == "Attack")
+            return 3;
+        if (name == "Dash")
             return 2;
         if (name == "Cast")
             return 1;
         return 0;
     };
 
+    // Death is terminal: it holds its last pose and nothing can interrupt it.
+    if (mPlayerAnim.ActionClip == "Death" && clipName != "Death")
+        return;
+
     if (!mPlayerAnim.ActionClip.empty())
     {
-        // Hit reactions always interrupt; other actions never downgrade.
+        // Hit reactions always interrupt (except Death); other actions never downgrade.
         if (clipName != "Hit" && priority(clipName) <= priority(mPlayerAnim.ActionClip))
             return;
     }
@@ -936,8 +1098,12 @@ void LitShapesApp::TriggerPlayerAction(const std::string& clipName)
     mPlayerAnim.ActionClip = clipName;
     mPlayerAnim.ActionTime = 0.0f;
     mPlayerAnim.ActionDuration = mPlayerSkin.GetClipDuration(clipName);
+    mPlayerAnim.ActionHold = clipName == "Death" && mPlayerAnim.ActionDuration > 0.0f;
     if (mPlayerAnim.ActionDuration <= 0.0f)
+    {
         mPlayerAnim.ActionClip.clear();
+        mPlayerAnim.ActionHold = false;
+    }
 }
 
 void LitShapesApp::ResetPlayerAnimation()

@@ -1,5 +1,7 @@
 # The Hollow Ring — 玩法优化定稿实施计划
 
+> **历史文档（已归档，2026-12-16；原 `docs/GAMEPLAY_OPTIMIZATION_PLAN.md`）**：G1–G4 已实施完成（当前规则与测试说明见 [README.md](../../README.md)）；文中“定稿实施计划”“任务开始前工作区改动”等状态均已被后续实现取代，不再作为当前实现依据。
+
 > **文档状态**：定稿可执行实施计划（基于 `docs/GAMEPLAY_DESIGN_REVIEW.md` 评审、全量源码交叉核查与需求方 5 项决策拍板生成）  
 > **适用范围**：`Demos/C8_LitShapes/`（模拟、输入、可视同步、HUD、无头测试）、`README.md`、`tools/run_selftest.bat`  
 > **权威依据**：当前已实现事实以源码与 `README.md` 为准；工程规范与禁止事项以 `AGENTS.md` 为准；`docs/GAMEPLAY_DESIGN_REVIEW.md` 保留作为前期静态评审记录。  

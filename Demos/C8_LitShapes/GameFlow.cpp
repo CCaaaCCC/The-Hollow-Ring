@@ -116,6 +116,7 @@ void LitShapesApp::StartGame()
     mScreenFlash = 0.0f;
     mTrailAccumulator = 0.0f;
     mBoltTrailAccumulator = 0.0f;
+    mEmberAccumulator = 0.0f;
     mTrailFireballCursor = 0;
     mTrailBoltCursor = 0;
     mSwingTimer = 0.0f;
@@ -134,6 +135,8 @@ void LitShapesApp::StartGame()
         actor.DeathTimer = 0.0f;
     for (ModelActor& actor : mLichActors)
         actor.DeathTimer = 0.0f;
+    for (WardenAnimState& anim : mWardenAnim)
+        anim = WardenAnimState{};
     mBossActor.DeathTimer = 0.0f;
     mBossNovaTimer = 0.0f;
     for (auto& particle : mTrailParticles)
@@ -170,6 +173,7 @@ void LitShapesApp::RestartGame(bool sameSeed)
     mScreenFlash = 0.0f;
     mTrailAccumulator = 0.0f;
     mBoltTrailAccumulator = 0.0f;
+    mEmberAccumulator = 0.0f;
     mTrailFireballCursor = 0;
     mTrailBoltCursor = 0;
     mSwingTimer = 0.0f;
@@ -188,6 +192,8 @@ void LitShapesApp::RestartGame(bool sameSeed)
         actor.DeathTimer = 0.0f;
     for (ModelActor& actor : mLichActors)
         actor.DeathTimer = 0.0f;
+    for (WardenAnimState& anim : mWardenAnim)
+        anim = WardenAnimState{};
     mBossActor.DeathTimer = 0.0f;
     mBossNovaTimer = 0.0f;
     for (auto& particle : mTrailParticles)
@@ -221,6 +227,7 @@ void LitShapesApp::ReturnToMenu()
     mScreenFlash = 0.0f;
     mShakeTime = 0.0f;
     mFovKick = 0.0f;
+    mEmberAccumulator = 0.0f;
     mSwingTimer = 0.0f;
     mSmoothPlayerYaw = 0.0f;
     mNovaTimer = 0.0f;
@@ -455,6 +462,7 @@ void LitShapesApp::ProcessGameEvents()
             mAudio.PlayDash();
             mFovKick = 6.0f;
             mSwingTimer = 0.0f;
+            TriggerPlayerAction("Dash");
             break;
 
         case SurvivalGame::EventType::MeleeSwung:
@@ -549,6 +557,7 @@ void LitShapesApp::ProcessGameEvents()
             mAudio.StopAllCharges();
             mAudio.PlayPlayerDied();
             SetMouseLookEnabled(false);
+            TriggerPlayerAction("Death");
 
             const int score = mGame.GetScore();
             const int presetIndex = (int)mGame.GetDifficultyPreset();
@@ -566,6 +575,8 @@ void LitShapesApp::ProcessGameEvents()
             break;
 
         case SurvivalGame::EventType::BlockStarted:
+            // S2: the guard pose is a persistent layer polled via
+            // mGame.IsBlocking() in UpdateSkinnedPlayerVisuals.
             break;
 
         case SurvivalGame::EventType::BlockSuccess:
@@ -610,6 +621,7 @@ void LitShapesApp::ProcessGameEvents()
                 ModelActor& actor = mWardenActors[(size_t)event.EnemyIndex];
                 actor.DeathTimer = 0.0f;
                 actor.SmoothYaw = mGame.GetWarden(event.EnemyIndex).Yaw;
+                mWardenAnim[(size_t)event.EnemyIndex] = WardenAnimState{};
             }
             EmitBurst(event.X, event.Z, 12, mMaterials["enemyBone"].get(), 0.8f);
             mAudio.PlayZombieGroan(positionPan(event.X, event.Z));

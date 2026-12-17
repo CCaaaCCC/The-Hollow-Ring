@@ -3,11 +3,31 @@
 #include "MeshGen.h"
 #include "LoadM3d.h"
 #include <comdef.h>
+#include <cstdlib>
 #include <fstream>
 
 using Microsoft::WRL::ComPtr;
 using namespace DirectX;
 using namespace DirectX::PackedVector;
+
+namespace
+{
+    // S1: parse the optional trailing manifest columns. Old 5-column lines
+    // simply leave the defaults (legacy heuristic / no emissive / no texture).
+    void ParseTxtModelPartMetadata(std::istringstream& stream, TxtModelPart& part)
+    {
+        std::string token;
+        while(stream >> token)
+        {
+            if(token.rfind("surface=", 0) == 0)
+                part.SurfaceType = std::atoi(token.c_str() + 8);
+            else if(token.rfind("emissive=", 0) == 0)
+                part.Emissive = (float)std::atof(token.c_str() + 9);
+            else if(token.rfind("tex=", 0) == 0)
+                part.TextureSet = token.substr(4);
+        }
+    }
+}
 
 void d3dUtil::WriteBinaryToFile(IDxcBlob* blob, const std::wstring& filename)
 {
@@ -251,9 +271,15 @@ std::unique_ptr<MeshGeometry> d3dUtil::BuildShapeGeometry(ID3D12Device* device, 
 
 std::unique_ptr<MeshGeometry> d3dUtil::BuildSkullGeometry(ID3D12Device* device, DirectX::ResourceUploadBatch& uploadBatch)
 {
-    auto geo = BuildTxtModelGeometry(device, uploadBatch, "Models/skull.txt", "skullGeo", "skull");
+    // S0.5: prefer the project-owned gothic skull and fall back to the
+    // original book sample (kept unmodified) when the new asset is missing.
+    auto geo = BuildTxtModelGeometry(device, uploadBatch,
+        "Models/skull/skull_00.txt", "skullGeo", "skull");
     if(geo == nullptr)
-        MessageBox(0, L"Models/skull.txt not found.", 0, 0);
+        geo = BuildTxtModelGeometry(device, uploadBatch,
+            "Models/skull.txt", "skullGeo", "skull");
+    if(geo == nullptr)
+        MessageBox(0, L"Models/skull/skull_00.txt and Models/skull.txt not found.", 0, 0);
     return geo;
 }
 
@@ -426,6 +452,7 @@ std::vector<TxtModelPart> d3dUtil::BuildTxtModelGeometrySet(
                     >> part.DiffuseAlbedo.z >> part.Roughness))
             continue;
         part.DiffuseAlbedo.w = 1.0f;
+        ParseTxtModelPartMetadata(stream, part);
 
         const std::string path = (manifestDir / file).string();
         const std::string geoName = geoNamePrefix + std::to_string(partIndex);
@@ -683,6 +710,7 @@ std::vector<TxtModelPart> d3dUtil::BuildSkinnedTxtModelGeometrySet(
                     >> part.DiffuseAlbedo.z >> part.Roughness))
             continue;
         part.DiffuseAlbedo.w = 1.0f;
+        ParseTxtModelPartMetadata(stream, part);
 
         const std::string path = (manifestDir / file).string();
         const std::string geoName = geoNamePrefix + std::to_string(partIndex);

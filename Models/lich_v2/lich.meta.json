@@ -1,0 +1,94 @@
+{
+  "asset": "lich",
+  "groups": [
+    {
+      "file": "lich_00.txt",
+      "material": "robe",
+      "triangles": 336,
+      "vertices": 468
+    },
+    {
+      "file": "lich_01.txt",
+      "material": "robeDark",
+      "triangles": 892,
+      "vertices": 1405
+    },
+    {
+      "file": "lich_02.txt",
+      "material": "bone",
+      "triangles": 632,
+      "vertices": 1179
+    },
+    {
+      "file": "lich_03.txt",
+      "material": "rune",
+      "triangles": 540,
+      "vertices": 979
+    },
+    {
+      "file": "lich_04.txt",
+      "material": "staff",
+      "triangles": 268,
+      "vertices": 467
+    }
+  ],
+  "materials": {
+    "bone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.55,
+        0.52,
+        0.42
+      ],
+      "roughness": 0.78,
+      "surface": 15,
+      "tex": "bone_detail"
+    },
+    "robe": {
+      "emissive": 0.0,
+      "rgb": [
+        0.13,
+        0.1,
+        0.17
+      ],
+      "roughness": 0.92,
+      "surface": 16,
+      "tex": "cloth_detail"
+    },
+    "robeDark": {
+      "emissive": 0.0,
+      "rgb": [
+        0.055,
+        0.045,
+        0.075
+      ],
+      "roughness": 0.95,
+      "surface": 16,
+      "tex": "cloth_detail"
+    },
+    "rune": {
+      "emissive": 1.8,
+      "rgb": [
+        0.45,
+        0.95,
+        0.35
+      ],
+      "roughness": 0.3,
+      "surface": 0,
+      "tex": "rune_detail"
+    },
+    "staff": {
+      "emissive": 0.0,
+      "rgb": [
+        0.16,
+        0.12,
+        0.09
+      ],
+      "roughness": 0.85,
+      "surface": 13,
+      "tex": "wood_detail"
+    }
+  },
+  "prefix": "lich",
+  "skinned": false
+}

@@ -1,0 +1,5 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+zombie_00.txt 0.350 0.420 0.300 0.900 surface=0 tex=bone_detail
+zombie_01.txt 0.150 0.135 0.115 0.960 surface=16 tex=cloth_detail
+zombie_02.txt 0.050 0.050 0.055 1.000 surface=0
+zombie_03.txt 0.550 0.520 0.420 0.800 surface=15 tex=bone_detail

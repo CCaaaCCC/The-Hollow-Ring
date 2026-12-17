@@ -1,0 +1,6 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+lich_00.txt 0.130 0.100 0.170 0.920 surface=16 tex=cloth_detail
+lich_01.txt 0.055 0.045 0.075 0.950 surface=16 tex=cloth_detail
+lich_02.txt 0.550 0.520 0.420 0.780 surface=15 tex=bone_detail
+lich_03.txt 0.450 0.950 0.350 0.300 surface=0 emissive=1.80 tex=rune_detail
+lich_04.txt 0.160 0.120 0.090 0.850 surface=13 tex=wood_detail

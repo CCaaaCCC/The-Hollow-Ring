@@ -1,0 +1,43 @@
+{
+  "asset": "cross",
+  "groups": [
+    {
+      "file": "cross_00.txt",
+      "material": "stone",
+      "triangles": 380,
+      "vertices": 705
+    },
+    {
+      "file": "cross_01.txt",
+      "material": "moss",
+      "triangles": 44,
+      "vertices": 96
+    }
+  ],
+  "materials": {
+    "moss": {
+      "emissive": 0.0,
+      "rgb": [
+        0.13,
+        0.155,
+        0.1
+      ],
+      "roughness": 0.95,
+      "surface": 12,
+      "tex": "stone_detail"
+    },
+    "stone": {
+      "emissive": 0.0,
+      "rgb": [
+        0.3,
+        0.305,
+        0.34
+      ],
+      "roughness": 0.9,
+      "surface": 12,
+      "tex": "stone_detail"
+    }
+  },
+  "prefix": "cross",
+  "skinned": false
+}

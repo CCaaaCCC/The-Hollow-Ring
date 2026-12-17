@@ -1,0 +1,43 @@
+{
+  "asset": "tree",
+  "groups": [
+    {
+      "file": "tree_00.txt",
+      "material": "wood",
+      "triangles": 378,
+      "vertices": 526
+    },
+    {
+      "file": "tree_01.txt",
+      "material": "woodDark",
+      "triangles": 624,
+      "vertices": 896
+    }
+  ],
+  "materials": {
+    "wood": {
+      "emissive": 0.0,
+      "rgb": [
+        0.18,
+        0.138,
+        0.108
+      ],
+      "roughness": 0.95,
+      "surface": 13,
+      "tex": "wood_detail"
+    },
+    "woodDark": {
+      "emissive": 0.0,
+      "rgb": [
+        0.1,
+        0.078,
+        0.062
+      ],
+      "roughness": 0.96,
+      "surface": 13,
+      "tex": "wood_detail"
+    }
+  },
+  "prefix": "tree",
+  "skinned": false
+}

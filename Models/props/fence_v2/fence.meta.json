@@ -1,0 +1,43 @@
+{
+  "asset": "fence",
+  "groups": [
+    {
+      "file": "fence_00.txt",
+      "material": "iron",
+      "triangles": 276,
+      "vertices": 573
+    },
+    {
+      "file": "fence_01.txt",
+      "material": "rust",
+      "triangles": 216,
+      "vertices": 356
+    }
+  ],
+  "materials": {
+    "iron": {
+      "emissive": 0.0,
+      "rgb": [
+        0.16,
+        0.155,
+        0.15
+      ],
+      "roughness": 0.85,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "rust": {
+      "emissive": 0.0,
+      "rgb": [
+        0.24,
+        0.14,
+        0.09
+      ],
+      "roughness": 0.95,
+      "surface": 14,
+      "tex": "metal_detail"
+    }
+  },
+  "prefix": "fence",
+  "skinned": false
+}

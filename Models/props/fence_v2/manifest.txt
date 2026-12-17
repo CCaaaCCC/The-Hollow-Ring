@@ -1,0 +1,3 @@
+# file diffuseR diffuseG diffuseB roughness [surface=<id>] [emissive=<strength>] [tex=<name>]
+fence_00.txt 0.160 0.155 0.150 0.850 surface=17 tex=metal_detail
+fence_01.txt 0.240 0.140 0.090 0.950 surface=17 tex=metal_detail

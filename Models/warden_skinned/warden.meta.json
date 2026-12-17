@@ -1,0 +1,111 @@
+{
+  "asset": "warden",
+  "groups": [
+    {
+      "file": "warden_00.txt",
+      "material": "armor",
+      "triangles": 1220,
+      "vertices": 2052
+    },
+    {
+      "file": "warden_01.txt",
+      "material": "armorDark",
+      "triangles": 1092,
+      "vertices": 1998
+    },
+    {
+      "file": "warden_02.txt",
+      "material": "cloth",
+      "triangles": 312,
+      "vertices": 280
+    },
+    {
+      "file": "warden_03.txt",
+      "material": "rune",
+      "triangles": 316,
+      "vertices": 628
+    },
+    {
+      "file": "warden_04.txt",
+      "material": "weapon",
+      "triangles": 102,
+      "vertices": 215
+    },
+    {
+      "file": "warden_05.txt",
+      "material": "eyes",
+      "triangles": 24,
+      "vertices": 48
+    }
+  ],
+  "materials": {
+    "armor": {
+      "emissive": 0.0,
+      "rgb": [
+        0.21,
+        0.22,
+        0.25
+      ],
+      "roughness": 0.5,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "armorDark": {
+      "emissive": 0.0,
+      "rgb": [
+        0.095,
+        0.1,
+        0.115
+      ],
+      "roughness": 0.62,
+      "surface": 14,
+      "tex": "metal_detail"
+    },
+    "cloth": {
+      "emissive": 0.0,
+      "rgb": [
+        0.3,
+        0.065,
+        0.06
+      ],
+      "roughness": 0.9,
+      "surface": 16,
+      "tex": "cloth_detail"
+    },
+    "eyes": {
+      "emissive": 2.5,
+      "rgb": [
+        0.95,
+        0.55,
+        0.2
+      ],
+      "roughness": 0.2,
+      "surface": 0,
+      "tex": null
+    },
+    "rune": {
+      "emissive": 1.8,
+      "rgb": [
+        0.95,
+        0.38,
+        0.12
+      ],
+      "roughness": 0.3,
+      "surface": 0,
+      "tex": "rune_detail"
+    },
+    "weapon": {
+      "emissive": 0.0,
+      "rgb": [
+        0.62,
+        0.65,
+        0.7
+      ],
+      "roughness": 0.35,
+      "surface": 14,
+      "tex": "metal_detail"
+    }
+  },
+  "prefix": "warden",
+  "skinned": true
+}

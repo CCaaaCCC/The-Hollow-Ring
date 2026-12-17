@@ -88,23 +88,28 @@ float CalcShadowFactor(float4 shadowPosH)
 
     // Texel size.
     float dx = 1.0f / (float)width;
+    float dy = 1.0f / (float)height;
 
+    // S4: 5x5 Gaussian-weighted PCF (replaces the old 3x3 box) for softer
+    // contact shadows. Receiver depth bias and texel snapping are unchanged.
+    const float weights[5] = { 0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f };
     float percentLit = 0.0f;
-    const float2 offsets[9] =
-    {
-        float2(-dx,  -dx), float2(0.0f,  -dx), float2(dx,  -dx),
-        float2(-dx, 0.0f), float2(0.0f, 0.0f), float2(dx, 0.0f),
-        float2(-dx,  +dx), float2(0.0f,  +dx), float2(dx,  +dx)
-    };
+    float weightSum = 0.0f;
 
     [unroll]
-    for(int i = 0; i < 9; ++i)
+    for(int y = -2; y <= 2; ++y)
     {
-        percentLit += gShadowMap.SampleCmpLevelZero(GetShadowSampler(),
-            shadowPosH.xy + offsets[i], depth).r;
+        [unroll]
+        for(int x = -2; x <= 2; ++x)
+        {
+            const float w = weights[x + 2] * weights[y + 2];
+            percentLit += w * gShadowMap.SampleCmpLevelZero(GetShadowSampler(),
+                shadowPosH.xy + float2((float)x * dx, (float)y * dy), depth).r;
+            weightSum += w;
+        }
     }
-    
-    return percentLit / 9.0f;
+
+    return percentLit / weightSum;
 }
 
 //---------------------------------------------------------------------------------------

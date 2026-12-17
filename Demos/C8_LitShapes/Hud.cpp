@@ -762,6 +762,19 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
                 ImGui::TextDisabled("GPU timestamps unavailable");
             }
         }
+        // S0: previous frame's scene submission stats (main + shadow passes).
+        ImGui::Text("Draws        %u  (main+shadow)", mStatDrawCalls);
+        ImGui::Text("Visible      %u", mStatVisibleItems);
+        ImGui::Text("Triangles    %llu", (unsigned long long)mStatTriangles);
+        {
+            int loadedTextures = 0;
+            for (const auto& entry : mTextureSets)
+            {
+                if (entry.second.SrvIndex != 0)
+                    ++loadedTextures;
+            }
+            ImGui::Text("Textures     %d / %d", loadedTextures, (int)mTextureSets.size());
+        }
 
         ImGui::Separator();
         ImGui::SliderFloat("Mouse Sensitivity", &mMouseSensitivity, 0.2f, 2.5f, "%.2f");
@@ -778,6 +791,7 @@ void LitShapesApp::UpdateImgui(const GameTimer& gt)
         ImGui::Checkbox("Shadow Map View", &mDebugShadowMap);
         if (ImGui::Checkbox("Procedural Materials", &mProceduralMaterials))
             SaveSettings();
+        ImGui::Checkbox("Texture Detail", &mTextureDetailEnabled);
         ImGui::SliderFloat("Bloom Intensity", &mBloomIntensity, 0.0f, 2.0f, "%.2f");
         if (ImGui::IsItemDeactivatedAfterEdit())
             SaveSettings();
